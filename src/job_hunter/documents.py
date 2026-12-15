@@ -402,8 +402,9 @@ def diff(old: str, new: str) -> tuple[list[DiffLine], dict[str, int]]:
 
     Returns the lines and a count of lines added, removed and changed.
     """
-    a = old.replace("\r\n", "\n").split("\n")
-    b = new.replace("\r\n", "\n").split("\n")
+    # Trailing blank lines and spaces are not changes anyone means.
+    a = [line.rstrip() for line in old.replace("\r\n", "\n").rstrip().split("\n")]
+    b = [line.rstrip() for line in new.replace("\r\n", "\n").rstrip().split("\n")]
     lines: list[DiffLine] = []
     counts = {"added": 0, "removed": 0, "changed": 0}
     for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():

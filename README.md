@@ -182,11 +182,15 @@ It listens on 127.0.0.1 only, so nothing else on the network can reach it, and i
 it is for one person on their own machine. It reads the same database as the commands, which can
 keep running alongside it. If the port is taken (another dashboard is already open), it says so
 and stops. `--demo` shows invented people at example.com addresses, so you can try every button
-without touching your own data; it is built with sending off and no mail server. Pages:
+without touching your own data; it is built with sending off and no mail server. It has a light
+and a dark theme (Auto follows the system; the switch is at the bottom of the side bar). Pages:
 
 - **Overview**: jobs found and scored, contacts, emails by status, sent, replies, callbacks and
-  interviews; the response rate of each email version split by the contact's role, shown as
-  "2 of 7" so small numbers look small; and API credits used, in total and this month.
+  interviews; a pipeline chart from jobs to interviews; emails sent and answered per week; the
+  experiment, as each version's reply rate with its 95% interval per contact role, the counts
+  ("2 of 7", so small numbers look small) and a one-line verdict from Fisher's exact test that says
+  "too early to tell" until there is enough data; and API credits used, in total and this month.
+  Every chart has a table view.
 - **Jobs**: every job with its fit score, resume, status and a link to the posting. A job's page
   shows the requirement checklist (requirement, required or preferred, verdict, the resume
   passage or the skill that earned the credit, the note, and any other field a newer scorer
@@ -198,11 +202,48 @@ without touching your own data; it is built with sending off and no mail server.
   overwriting your editor's changes. Approve, reject, or approve and
   schedule for a local date and time. A draft with warnings cannot be approved until you tick
   "I've checked these warnings" (the same rule as `approve --checked`). Approved emails waiting to
-  go are listed below, where you can change their time or put them back to draft.
+  go are listed below, where you can change their time or put them back to draft. Each card also
+  chooses the attachments (see "Resumes and cover letters"). Keys: `j`/`k` next and previous
+  draft, `e` edit the body, `s` save, `a` approve.
 - **Sent log**: who, where, which job, when, which version and the outcome. An email's page shows
   its timeline (drafted, approved, scheduled, sent, replies, outcomes, notes), lets you set the
   outcome by hand (replied, callback, interview, not interested, bounced) and add notes.
 - **Sending**: the sending settings, what is due, and a "Send due now" button.
+- **Resumes & letters**: your resumes, the versions made in the dashboard, and cover letters, each
+  with a PDF and the changes from what it was made from.
+- **Follow-ups**: sent emails with no answer after `outreach.follow_up_days` (default 7), with a
+  link to the thread in Gmail and a "Mark followed up" button. Nothing is sent from it.
+- The sent log can be downloaded as CSV.
+
+## Resumes and cover letters
+
+Each email can carry one resume and one cover letter as PDFs.
+
+- **Suggested resume.** A draft's card preselects the resume the email was written from (the
+  one the job was scored against). Pick another from the list, or "No resume".
+- **Your own PDF.** If a PDF sits next to a resume's Markdown file (`data/resumes/ai_engineer.md`
+  and `data/resumes/ai_engineer.pdf`), that PDF is attached as it is. Otherwise the Markdown is
+  turned into a clean one-page-style PDF.
+- **New versions.** "Edit as a new version" opens a Markdown editor with a live preview. Saving
+  stores a new version in the database and leaves your resume files alone; it can be kept for
+  that company only. Versions are never edited in place, so an approved email keeps the version
+  it was approved with.
+- **Cover letters.** Write a base cover letter once (Resumes & letters, "New base cover
+  letter"), then make a version of it for each job from the draft's card ("Write one", start
+  from the base). "Draft with the model" has your local model write a first draft from your
+  resume and the posting, with the same checks as email drafts (evidence quoted word for word
+  from the resume, no numbers that are not in the resume or posting, no stock phrases); the
+  letter header, date, greeting and sign-off are added by code. A letter that still contains a
+  `<placeholder>` cannot be approved.
+- **Changes.** Every version can be compared with the one it was made from (or any other):
+  added and removed lines, and the changed words inside a line.
+- **What goes out.** The PDFs are made when you approve, so what you approved is what is
+  attached. A send run refuses an email whose approved attachment file has gone missing.
+
+An attachment on a first email to a stranger can make it more likely to be filtered as spam,
+and some people do not open attachments from unknown senders. If replies are poor, try sending
+without one and offering the resume in the email instead; the dashboard records which emails
+carried what.
 
 ## Sending
 
@@ -269,6 +310,20 @@ its `In-Reply-To` or `References` header, or failing that by the sender's addres
 recorded on the email's timeline once, and its outcome becomes "replied" if none was set. A
 delivery failure notice that quotes the email marks it "bounced". Set callbacks and interviews by
 hand on the email's page.
+
+### Gmail
+
+When the account is Gmail (`SMTP_HOST=smtp.gmail.com`, or a gmail.com `sender.email`), the
+dashboard adds:
+
+- **Open in Gmail**: a sent email's thread, and all mail with that person, open in Gmail.
+- **Save to Gmail Drafts**: instead of sending from the dashboard, put approved emails (with
+  their attachments) in your Gmail Drafts over IMAP, with the same app password, and press Send in
+  Gmail yourself. They leave the send queue, so a send run never also sends them. The same checks
+  apply as for sending.
+- **Sync with Gmail**: reads your Sent folder and inbox without changing anything. Drafts you
+  sent from Gmail are recorded as sent, with Gmail's Message-ID and time, and replies are recorded
+  as above. `job-hunter check-replies` does the same.
 
 There is no open tracking. A tracking pixel makes a one-to-one email look like bulk mail and hurts
 delivery, and many mail clients block it anyway, so the only signal used is an actual reply.
