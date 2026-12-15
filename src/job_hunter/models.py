@@ -144,10 +144,12 @@ class Candidate(BaseModel):
     linkedin_url: str = ""
     email: str = ""
     email_status: str = ""
-    found_via: str = ""  # posting | web_search | rocketreach | hunter
+    found_via: str = ""  # posting | web_search | hiring_post | rocketreach | hunter
     note: str = ""  # extra context for ranking, such as a search-result snippet
     rocketreach_id: int | None = None
     employer_domain: str = ""
+    hiring: bool = False  # their profile or a post of theirs says they are hiring
+    title_source: str = ""  # profile when the title was read from their LinkedIn profile
 
 
 class Match(BaseModel):

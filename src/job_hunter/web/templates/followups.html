@@ -19,7 +19,7 @@
   {% for item in rows %}{% set e = item.row %}
     <tr>
       <td><a href="/emails/{{ e.id }}">{{ e.contact_name }}</a>
-        <span class="badge role-{{ e.contact_role }}">{{ ROLE_LABELS.get(e.contact_role, e.contact_role) }}</span>
+        {{ who_badge(e.contact_role, e.contact_relation) }}
         <div class="muted small">{{ e.to_email }}</div></td>
       <td>{{ e.company }}<div class="muted small"><a href="/jobs/{{ e.job_id }}">{{ e.job_title }}</a> {{ posting_link(e.job_url, 'posting') }}</div></td>
       <td class="nowrap">{{ e.sent_at|local }}</td>

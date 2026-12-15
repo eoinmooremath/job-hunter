@@ -225,7 +225,50 @@ def cmd_show(args, config: Config, db: Database) -> int:
     return 0
 
 
+PROFILE_BATCH = 2  # LinkedIn profiles per Apify run (see profile_reader)
+
+
+def profile_reader(client, db: Database, config: Config):
+    """LinkedIn URLs -> raw profiles in one Apify run, or None without APIFY_TOKEN or with lookups off."""
+    import time
+
+    from .research import PROFILE_MODE, ResearchSettings, _apify_run
+
+    token = os.environ.get("APIFY_TOKEN", "")
+    if not token or not config.contacts.profile_lookup:
+        return None
+    raw_research = config.model_extra.get("research") if getattr(config, "model_extra", None) else None
+    actor = ResearchSettings.from_yaml(raw_research if isinstance(raw_research, dict) else None).profile_actor
+
+    def read(urls: list[str]) -> list[dict]:
+        # Small runs: on Apify's free plan this actor stops a run after a few profiles
+        # ("free user item limit exceeded"), so 24 URLs in one run return only one profile.
+        items: list[dict] = []
+        for start in range(0, len(urls), PROFILE_BATCH):
+            batch = urls[start:start + PROFILE_BATCH]
+            got = _apify_run(client, token, actor, {"profileScraperMode": PROFILE_MODE, "urls": batch}, time.sleep)
+            db.log_usage("apify", "linkedin_profile", round(0.004 * max(1, len(got)), 3))
+            items += got
+        return items
+
+    return read
+
+
 def cmd_contacts(args, config: Config, db: Database) -> int:
+    if args.recheck:
+        from .people import RELATION_LABELS, recheck_contacts
+
+        rows = db.contacts(args.job)
+        if not rows:
+            print("No contacts to re-check.")
+            return 0
+        with new_client() as client:
+            reader = profile_reader(client, db, config)
+            print(f"Re-checking {len(rows)} contacts" + (" with their LinkedIn profiles" if reader else
+                  " from stored titles only (set APIFY_TOKEN to read profiles)") + ".")
+            counts = recheck_contacts(db, rows, reader)
+        print("\n" + ", ".join(f"{RELATION_LABELS[k]}: {v}" for k, v in sorted(counts.items())))
+        return 0
     serp_key = os.environ.get("SERPAPI_KEY", "")
     rr_key, hunter_key = os.environ.get("ROCKETREACH_API_KEY", ""), os.environ.get("HUNTER_API_KEY", "")
     if not (hunter_key or rr_key):
@@ -243,8 +286,11 @@ def cmd_contacts(args, config: Config, db: Database) -> int:
         web = SerpApi(client, serp_key, lambda a, c: db.log_usage("serpapi", a, c)) if serp_key else None
         rocketreach = RocketReach(client, rr_key, lambda a, c: db.log_usage("rocketreach", a, c)) if rr_key else None
         hunter = Hunter(client, hunter_key, lambda a, c: db.log_usage("hunter", a, c)) if hunter_key else None
+        profiles = profile_reader(client, db, config)
+        if profiles is None:
+            print("Titles come from search results only (set APIFY_TOKEN to read LinkedIn profiles).")
         report = contact_step.find_contacts(db, config.contacts, analyst, rocketreach, hunter,
-                                            job_id=args.job, limit=args.limit, web=web)
+                                            job_id=args.job, limit=args.limit, web=web, profiles=profiles)
     print(f"\n{report.jobs} jobs processed, {report.contacts} contacts with a usable address, "
           f"{report.lookups} RocketReach lookups used.")
     for note in report.notes:
@@ -499,6 +545,9 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("contacts", help="find people and addresses for well-matched jobs")
     p.add_argument("--job", type=int, help="do just this job id, whatever its score")
     p.add_argument("--limit", type=int, help="process at most this many jobs")
+    p.add_argument("--recheck", action="store_true",
+                   help="re-label contacts already found: read their LinkedIn profiles for real titles, apply "
+                        "the title rules, and warn on drafts to peers or people who left (no new searches)")
 
     p = sub.add_parser("people", help="list the contacts found so far")
     p.add_argument("--job", type=int)

@@ -117,6 +117,16 @@ def posting_link(url: str | None, label: str = "Job posting") -> Markup:
         href, label)
 
 
+def who_badge(role: str | None, relation: str | None = "") -> Markup:
+    """The contact's badge: what they are to the opening when that was checked (people.py), else
+    the ranking's role."""
+    from ..people import RELATION_LABELS
+
+    label = RELATION_LABELS.get(relation or "") or ROLE_LABELS.get(role or "", role or "")
+    css = f"rel-{relation}" if relation in RELATION_LABELS else f"role-{role}"
+    return Markup('<span class="badge {}">{}</span>').format(css, label)
+
+
 def fit_class(score) -> str:
     if score is None:
         return "muted"
@@ -159,7 +169,7 @@ def create_app(db_path: str | Path, config_path: str | Path = "config.yaml", raw
     templates = Jinja2Templates(directory=HERE / "templates")
     templates.env.filters["local"] = local_time
     templates.env.filters["safe_url"] = safe_url
-    templates.env.globals.update(fit_class=fit_class, rate=rate, ROLE_LABELS=ROLE_LABELS, posting_link=posting_link,
+    templates.env.globals.update(fit_class=fit_class, rate=rate, ROLE_LABELS=ROLE_LABELS, posting_link=posting_link, who_badge=who_badge,
                                  OUTCOME_LABELS=OUTCOME_LABELS, OUTCOMES=OUTCOMES, ROLES=ROLES, VARIANTS=VARIANTS,
                                  banner=banner, asset_version=asset_version())
     now = clock or local_now

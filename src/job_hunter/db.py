@@ -116,6 +116,10 @@ ADDED_COLUMNS = [
     ("emails", "message_id", "TEXT NOT NULL DEFAULT ''"),        # the Message-ID header it was sent with
     ("emails", "outcome", "TEXT NOT NULL DEFAULT ''"),           # set by hand: see OUTCOMES
     ("emails", "send_error", "TEXT NOT NULL DEFAULT ''"),        # why the last attempt failed
+    # Who a contact is to the opening (people.py): manager | director | executive | recruiter | peer | ...
+    ("contacts", "relation", "TEXT NOT NULL DEFAULT ''"),
+    ("contacts", "title_source", "TEXT NOT NULL DEFAULT ''"),    # profile: read from their LinkedIn profile
+    ("contacts", "hiring", "INTEGER NOT NULL DEFAULT 0"),        # their profile or a post says they are hiring
 ]
 
 # What happened after an email was sent, set by hand from the dashboard.
@@ -361,22 +365,33 @@ class Database:
     # ---- contacts ---------------------------------------------------------------
 
     def save_contact(self, job_id: int, person: Candidate, role: str, rank_score: int | None,
-                     rank_reason: str, email_source: str, do_not_contact: bool = False) -> None:
+                     rank_reason: str, email_source: str, do_not_contact: bool = False, relation: str = "") -> None:
         # An update in place (not a replace) keeps the contact's id, which drafted emails point at.
         self.conn.execute(
             "INSERT INTO contacts (job_id, name, title, role, linkedin_url, email, email_status, "
-            "email_source, found_via, rank_score, rank_reason, do_not_contact, created_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
+            "email_source, found_via, rank_score, rank_reason, do_not_contact, created_at, relation, "
+            "title_source, hiring) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) "
             "ON CONFLICT (job_id, name) DO UPDATE SET title = excluded.title, role = excluded.role, "
             "linkedin_url = excluded.linkedin_url, email = excluded.email, email_status = excluded.email_status, "
             "email_source = excluded.email_source, found_via = excluded.found_via, rank_score = excluded.rank_score, "
-            "rank_reason = excluded.rank_reason, do_not_contact = excluded.do_not_contact",
+            "rank_reason = excluded.rank_reason, do_not_contact = excluded.do_not_contact, "
+            "relation = excluded.relation, title_source = excluded.title_source, hiring = excluded.hiring",
             (
                 job_id, person.name, person.title, role, person.linkedin_url, person.email,
                 person.email_status, email_source, person.found_via, rank_score, rank_reason,
-                int(do_not_contact), now(),
+                int(do_not_contact), now(), relation, person.title_source, int(person.hiring),
             ),
         )
+        self.conn.commit()
+
+    def update_contact_identity(self, contact_id: int, title: str, title_source: str, role: str, relation: str,
+                                rank_score: int, rank_reason: str, hiring: bool) -> None:
+        """Re-labelling an existing contact (contacts --recheck); the address is left alone."""
+        self.conn.execute(
+            "UPDATE contacts SET title = ?, title_source = ?, role = ?, relation = ?, rank_score = ?, "
+            "rank_reason = ?, hiring = ? WHERE id = ?",
+            (title, title_source, role, relation, rank_score, rank_reason, int(hiring), contact_id))
         self.conn.commit()
 
     def contacts(self, job_id: int | None = None) -> list[sqlite3.Row]:
@@ -439,14 +454,14 @@ class Database:
 
     def email(self, email_id: int) -> sqlite3.Row | None:
         return self.conn.execute(
-            "SELECT e.*, c.name AS contact_name, c.title AS contact_title, c.role AS contact_role, "
+            "SELECT e.*, c.name AS contact_name, c.title AS contact_title, c.role AS contact_role, c.relation AS contact_relation, "
             "j.company, j.title AS job_title, COALESCE(NULLIF(j.url, ''), j.apply_url) AS job_url FROM emails e JOIN contacts c ON c.id = e.contact_id "
             "JOIN jobs j ON j.id = e.job_id WHERE e.id = ?", (email_id,)
         ).fetchone()
 
     def emails(self, status: str | None = None) -> list[sqlite3.Row]:
         sql = (
-            "SELECT e.*, c.name AS contact_name, c.role AS contact_role, j.company, j.title AS job_title, COALESCE(NULLIF(j.url, ''), j.apply_url) AS job_url "
+            "SELECT e.*, c.name AS contact_name, c.role AS contact_role, c.relation AS contact_relation, j.company, j.title AS job_title, COALESCE(NULLIF(j.url, ''), j.apply_url) AS job_url "
             "FROM emails e JOIN contacts c ON c.id = e.contact_id JOIN jobs j ON j.id = e.job_id"
         )
         args: tuple = ()
@@ -540,7 +555,7 @@ class Database:
 
     def emails_for_job(self, job_id: int) -> list[sqlite3.Row]:
         return self.conn.execute(
-            "SELECT e.*, c.name AS contact_name, c.role AS contact_role, j.company, j.title AS job_title, COALESCE(NULLIF(j.url, ''), j.apply_url) AS job_url "
+            "SELECT e.*, c.name AS contact_name, c.role AS contact_role, c.relation AS contact_relation, j.company, j.title AS job_title, COALESCE(NULLIF(j.url, ''), j.apply_url) AS job_url "
             "FROM emails e JOIN contacts c ON c.id = e.contact_id JOIN jobs j ON j.id = e.job_id "
             "WHERE e.job_id = ? ORDER BY e.id", (job_id,)
         ).fetchall()
@@ -548,7 +563,7 @@ class Database:
     def outreach_log(self) -> list[sqlite3.Row]:
         """Emails that went out or failed to, newest first, with their latest event."""
         return self.conn.execute(
-            "SELECT e.*, c.name AS contact_name, c.title AS contact_title, c.role AS contact_role, "
+            "SELECT e.*, c.name AS contact_name, c.title AS contact_title, c.role AS contact_role, c.relation AS contact_relation, "
             "j.company, j.title AS job_title, COALESCE(NULLIF(j.url, ''), j.apply_url) AS job_url, "
             "(SELECT kind FROM email_events v WHERE v.email_id = e.id ORDER BY v.at DESC, v.id DESC LIMIT 1) "
             "AS last_event, "
@@ -579,7 +594,7 @@ class Database:
     def approved_unsent(self) -> list[sqlite3.Row]:
         """Approved emails still waiting to go, the soonest first (no time set counts as soonest)."""
         return self.conn.execute(
-            "SELECT e.*, c.name AS contact_name, c.role AS contact_role, c.do_not_contact, "
+            "SELECT e.*, c.name AS contact_name, c.role AS contact_role, c.relation AS contact_relation, c.do_not_contact, "
             "j.company, j.title AS job_title, COALESCE(NULLIF(j.url, ''), j.apply_url) AS job_url "
             "FROM emails e JOIN contacts c ON c.id = e.contact_id JOIN jobs j ON j.id = e.job_id "
             "WHERE e.status = 'approved' AND e.sent_at IS NULL "
@@ -684,7 +699,7 @@ class Database:
 
     def emails_in_drafts(self) -> list[sqlite3.Row]:
         return self.conn.execute(
-            "SELECT e.*, c.name AS contact_name, c.role AS contact_role, j.company, j.title AS job_title, COALESCE(NULLIF(j.url, ''), j.apply_url) AS job_url "
+            "SELECT e.*, c.name AS contact_name, c.role AS contact_role, c.relation AS contact_relation, j.company, j.title AS job_title, COALESCE(NULLIF(j.url, ''), j.apply_url) AS job_url "
             "FROM emails e JOIN contacts c ON c.id = e.contact_id JOIN jobs j ON j.id = e.job_id "
             "WHERE e.status = 'in_drafts' ORDER BY e.decided_at, e.id"
         ).fetchall()
@@ -700,7 +715,7 @@ class Database:
     def followups_due(self, sent_before_utc: str) -> list[sqlite3.Row]:
         """Sent emails with no answer and no outcome, sent before the cutoff, not yet followed up."""
         return self.conn.execute(
-            "SELECT e.*, c.name AS contact_name, c.role AS contact_role, c.do_not_contact, "
+            "SELECT e.*, c.name AS contact_name, c.role AS contact_role, c.relation AS contact_relation, c.do_not_contact, "
             "j.company, j.title AS job_title, COALESCE(NULLIF(j.url, ''), j.apply_url) AS job_url FROM emails e JOIN contacts c ON c.id = e.contact_id "
             "JOIN jobs j ON j.id = e.job_id "
             "WHERE e.status = 'sent' AND e.outcome = '' AND e.sent_at <= ? AND c.do_not_contact = 0 "

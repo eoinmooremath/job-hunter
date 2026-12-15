@@ -163,19 +163,44 @@ For each well-matched job, cheapest step first:
 2. Web search for the likely hiring-manager and recruiter titles, restricted to public
    LinkedIn profile pages in Google's results (up to `contacts.web_searches_per_job`
    searches). People whose current employer is somewhere else are dropped.
+   One more search (`contacts.hiring_post_search`) looks for LinkedIn posts announcing the
+   opening: their authors are often the person hiring, and are marked "says they are hiring".
    If a RocketReach key is set, its search adds to this list.
-3. The model ranks the candidates against the role.
-4. Hunter looks up each chosen person's work address (1 credit when found).
-5. If RocketReach is set up and Hunter has nothing, one paid RocketReach lookup
+3. Real titles: search results often give a city or a fragment ("New York, New York, United
+   States", "Codex") as the title. With `APIFY_TOKEN` set, each person's LinkedIn profile is read
+   (`contacts.profile_lookup`, up to `contacts.max_profiles_per_job`, about $0.004 each, two per
+   Apify run because the free plan stops larger runs) and their current title at the company
+   replaces it. Anyone whose profile shows the company only as a past employer is dropped.
+4. The model ranks the candidates by how close their area is to the role.
+5. Fixed rules on the title then decide what each person is to the opening and overrule the
+   model's label (`people.py`):
+
+   | Title | Shown as | Contacted? |
+   |---|---|---|
+   | Recruiter, talent acquisition, sourcer | Recruiter | yes |
+   | Manager, team lead, tech lead | Team manager | yes, ranked a little higher |
+   | Director, head of | Director / head | yes |
+   | VP, C-level, founder, managing director, partner | Executive | yes, ranked lower |
+   | A leader in an unrelated area (as the model judges it) | Other team | no |
+   | Anything else (engineer, scientist, member of staff), or the job's own title | Peer (not hiring) | no, unless the posting names them or they say they are hiring |
+   | No usable title | Title unknown | yes, at a capped score |
+
+6. Hunter looks up each chosen person's work address (1 credit when found).
+7. If RocketReach is set up and Hunter has nothing, one paid RocketReach lookup
    (capped by `contacts.max_rocketreach_lookups_per_run`).
-6. Hunter verifies any address not already confirmed (0.5 credit).
+8. Hunter verifies any address not already confirmed (0.5 credit).
+
+`job-hunter contacts --recheck` applies steps 3 and 5 to contacts already found, without new
+searches or address lookups. It adds a warning to any draft still waiting for review when the
+person turns out to be a peer, in another area, an executive, unconfirmed, or gone.
 
 Rules it follows:
 
 - Work addresses only. Personal addresses returned by any service are discarded.
 - Only `valid` addresses count as usable, unless `contacts.allow_accept_all` is on.
 - Anyone a service reports as having opted out is stored as do-not-contact and skipped.
-- LinkedIn is never contacted or logged into; names come from the search engine's results.
+- LinkedIn is never logged into. Names come from the search engine's results, and profiles from
+  an Apify actor that reads what LinkedIn shows signed-out visitors.
 
 ## How emails are drafted
 

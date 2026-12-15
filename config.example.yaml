@@ -88,6 +88,9 @@ contacts:
   web_searches_per_job: 3                # SerpApi searches spent on one posting, at most
   max_rocketreach_lookups_per_run: 10   # hard cap on paid lookups in one run
   allow_accept_all: false               # keep addresses at domains that accept any address
+  profile_lookup: true                  # read real titles from LinkedIn profiles through Apify (APIFY_TOKEN)
+  max_profiles_per_job: 10              # about $0.004 a profile
+  hiring_post_search: true              # one more search per posting, for LinkedIn posts announcing it
 
 # Phase 3: the emails. Nothing is sent without your approval.
 # These details are added to each email by the program itself; the model never writes them.

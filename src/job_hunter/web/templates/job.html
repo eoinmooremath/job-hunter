@@ -72,7 +72,7 @@
     <tr>
       <td>{{ c.name }}{% if c.do_not_contact %} <span class="badge st-rejected">do not contact</span>{% endif %}</td>
       <td>{{ c.title }}</td>
-      <td><span class="badge role-{{ c.role }}">{{ ROLE_LABELS.get(c.role, c.role) }}</span></td>
+      <td>{{ who_badge(c.role, c.relation) }}</td>
       <td>{{ c.email or '–' }}</td>
       <td class="muted">{{ c.email_status or 'unchecked' }}{% if c.email_source %} via {{ c.email_source }}{% endif %}</td>
       <td class="muted">{{ c.rank_reason }}</td>

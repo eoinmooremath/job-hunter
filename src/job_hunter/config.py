@@ -92,6 +92,9 @@ class ContactSettings(BaseModel):
     web_searches_per_job: int = 3  # SerpApi searches spent on one posting, at most
     max_rocketreach_lookups_per_run: int = 10  # hard cap on paid lookups in one run
     allow_accept_all: bool = False  # keep addresses at domains that accept any address
+    profile_lookup: bool = True  # read real titles from LinkedIn profiles through Apify (needs APIFY_TOKEN)
+    max_profiles_per_job: int = 10  # profiles read per posting, in one Apify run (about $0.004 each)
+    hiring_post_search: bool = True  # one more search per posting, for LinkedIn posts announcing it
 
 
 class SenderSettings(BaseModel):

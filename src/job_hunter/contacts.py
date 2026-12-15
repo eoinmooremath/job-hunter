@@ -2,13 +2,17 @@
 
 Order of work, cheapest first:
   1. People the posting itself names.
-  2. Web search for the likely hiring-manager and recruiter titles (names and titles only).
-     RocketReach search adds to this when a key is set; it is optional.
-  3. The model ranks the candidates against the role.
-  4. Hunter looks up each chosen person's address (about 1 credit).
-  5. RocketReach lookup only when Hunter has nothing and RocketReach is set up
+  2. Web search for the likely hiring-manager and recruiter titles (names and titles only), and
+     one search for LinkedIn posts announcing the opening, whose authors are often the person
+     hiring. RocketReach search adds to this when a key is set; it is optional.
+  3. Their LinkedIn profiles, read in one Apify run, replace search-result titles with each
+     person's current title; anyone who has left the company is dropped (people.py).
+  4. The model ranks the candidates by how close their area is to the role; fixed rules on the
+     title then set the level and overrule the model's label: peers are not contacted.
+  5. Hunter looks up each chosen person's address (about 1 credit).
+  6. RocketReach lookup only when Hunter has nothing and RocketReach is set up
      (1 paid lookup, capped per run).
-  6. Hunter verifies any address not already confirmed.
+  7. Hunter verifies any address not already confirmed.
 """
 
 from __future__ import annotations
@@ -22,8 +26,11 @@ from .http import ApiError
 from .hunter import ClaimedEmail, Hunter
 from .llm import LLMError
 from .models import Candidate, CandidateRanking, JobAnalysis, RankedCandidate
+from .people import apply_rules, enrich_from_profiles, hiring_post_query, parse_post_result
 from .rocketreach import RocketReach, work_email
 from .search import SerpApi, find_people
+
+ProfileReader = Callable[[list[str]], list[dict]]  # LinkedIn URLs -> raw profiles (one Apify run)
 
 MIN_RANK_SCORE = 50  # below this, a candidate is not worth an address lookup
 
@@ -68,6 +75,11 @@ def gather_candidates(job: Mapping, analysis: JobAnalysis, settings: ContactSett
     if web is not None:
         people += find_people(web, job["company"], analysis, settings.web_searches_per_job,
                               settings.candidates_per_search)
+        if settings.hiring_post_search:
+            for item in web.google(hiring_post_query(job["company"], job["title"]), settings.candidates_per_search):
+                author = parse_post_result(item, job["company"])
+                if author:
+                    people.append(author)
     if rocketreach is not None:
         for titles in (analysis.hiring_manager_titles, analysis.recruiter_titles):
             people += rocketreach.search(job["company"], job["company_domain"], titles,
@@ -90,6 +102,7 @@ def gather_candidates(job: Mapping, analysis: JobAnalysis, settings: ContactSett
             if not getattr(known, attr):
                 setattr(known, attr, getattr(person, attr))
         known.rocketreach_id = known.rocketreach_id or person.rocketreach_id
+        known.hiring = known.hiring or person.hiring
     return list(merged.values())
 
 
@@ -103,7 +116,8 @@ def contact_order(ranking: CandidateRanking, candidates: list[Candidate] | None 
         (r for r in ranking.ranked if r.score >= MIN_RANK_SCORE and r.role != "other"),
         key=lambda r: -r.score,
     )
-    head = [r for r in eligible if candidates and candidates[r.index].found_via == "posting"]
+    head = [r for r in eligible if candidates and (candidates[r.index].found_via == "posting"
+                                                    or candidates[r.index].hiring)]
     for role in ("hiring_manager", "recruiter"):
         if any(r.role == role for r in head):
             continue
@@ -140,10 +154,12 @@ def is_sendable(status: str, settings: ContactSettings) -> bool:
 def find_contacts_for_job(db: Database, settings: ContactSettings, job: Mapping, analysis: JobAnalysis,
                           ranker: Ranker, rocketreach: RocketReach | None, hunter: Hunter | None,
                           budget: Budget, report: ContactReport, log: Callable[[str], None],
-                          web: SerpApi | None = None) -> int:
+                          web: SerpApi | None = None, profiles: ProfileReader | None = None) -> int:
     """Returns how many contacts with a usable address were saved for this job."""
     label = f"#{job['id']} {job['company']} - {job['title']}"
     candidates = gather_candidates(job, analysis, settings, rocketreach, hunter, web)
+    if candidates and profiles is not None and settings.profile_lookup:
+        candidates = enrich_from_profiles(candidates, job["company"], profiles, settings.max_profiles_per_job, log)
     if not candidates:
         db.set_job_status(job["id"], "no_contacts")
         log(f"  {label}: nobody found")
@@ -155,6 +171,12 @@ def find_contacts_for_job(db: Database, settings: ContactSettings, job: Mapping,
 
     ranking = ranker.rank_candidates(job, analysis, candidates)
     db.log_usage("model", "rank_candidates", job_id=job["id"])
+    relations: dict[int, str] = {}
+    ruled = []
+    for item in ranking.ranked:
+        fixed, relations[item.index] = apply_rules(item, candidates[item.index], job)
+        ruled.append(fixed)
+    ranking = CandidateRanking(ranked=sorted(ruled, key=lambda r: -r.score))
 
     usable = 0
     order = contact_order(ranking, candidates)
@@ -166,17 +188,20 @@ def find_contacts_for_job(db: Database, settings: ContactSettings, job: Mapping,
             resolved = resolve_email(person, domain, job["company"], rocketreach, hunter, budget, report)
         except ClaimedEmail:
             # This person has asked not to be contacted. Record that so no later run tries again.
-            db.save_contact(job["id"], person, ranked.role, ranked.score, ranked.reason, "", do_not_contact=True)
+            db.save_contact(job["id"], person, ranked.role, ranked.score, ranked.reason, "", do_not_contact=True,
+                            relation=relations.get(ranked.index, ""))
             continue
         if resolved is None:
             continue
         person.email, person.email_status, source = resolved
         if db.is_suppressed(person.email):
             continue
-        db.save_contact(job["id"], person, ranked.role, ranked.score, ranked.reason, source)
+        db.save_contact(job["id"], person, ranked.role, ranked.score, ranked.reason, source,
+                        relation=relations.get(ranked.index, ""))
         if is_sendable(person.email_status, settings):
             usable += 1
-            log(f"  {label}: {person.name} ({person.title or ranked.role}) - address {person.email_status}")
+            log(f"  {label}: {person.name} ({person.title or ranked.role}, {relations.get(ranked.index, '?')}) "
+                f"- address {person.email_status}")
 
     db.set_job_status(job["id"], "contacts_found" if usable else "no_contacts")
     if not usable:
@@ -187,7 +212,8 @@ def find_contacts_for_job(db: Database, settings: ContactSettings, job: Mapping,
 def find_contacts(db: Database, settings: ContactSettings, ranker: Ranker,
                   rocketreach: RocketReach | None, hunter: Hunter | None,
                   job_id: int | None = None, limit: int | None = None,
-                  log: Callable[[str], None] = print, web: SerpApi | None = None) -> ContactReport:
+                  log: Callable[[str], None] = print, web: SerpApi | None = None,
+                  profiles: ProfileReader | None = None) -> ContactReport:
     if hunter is None and rocketreach is None:
         # Web search finds names; only Hunter or RocketReach can turn a name into an address.
         raise ValueError("Set HUNTER_API_KEY (or ROCKETREACH_API_KEY) in .env: an address source is needed.")
@@ -206,7 +232,7 @@ def find_contacts(db: Database, settings: ContactSettings, ranker: Ranker,
             continue
         try:
             report.contacts += find_contacts_for_job(
-                db, settings, job, analysis, ranker, rocketreach, hunter, budget, report, log, web
+                db, settings, job, analysis, ranker, rocketreach, hunter, budget, report, log, web, profiles
             )
         except ApiError as exc:
             # Bad key, no credits left or a rate limit: the next job would fail the same way.

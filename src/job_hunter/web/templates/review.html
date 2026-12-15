@@ -27,7 +27,7 @@
   <header>
     <div>
       <b>{{ e.contact_name }}</b> <span class="muted">&lt;{{ e.to_email }}&gt;</span>
-      <span class="badge role-{{ e.contact_role }}">{{ ROLE_LABELS.get(e.contact_role, e.contact_role) }}</span>
+      {{ who_badge(e.contact_role, e.contact_relation) }}
       {% if c.contact and c.contact.title %}<span class="muted">{{ c.contact.title }}</span>{% endif %}
     </div>
     <div>{{ e.company }} · <a href="/jobs/{{ e.job_id }}">{{ e.job_title }}</a></div>
