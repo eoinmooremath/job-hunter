@@ -136,6 +136,21 @@ CREATE INDEX IF NOT EXISTS email_events_email ON email_events (email_id);
 """
 
 
+# Freshness. The fit score says how well a job matches; it never changes with age. Priority is
+# what orders the work: fit, less a penalty once a posting is over a week old (half a point a
+# day, at most FRESHNESS_MAX_PENALTY), so a new lead goes ahead of an old one that fits as well.
+# Age counts from the posting date, or from when the job was first seen if it has none.
+FRESHNESS_GRACE_DAYS = 7
+FRESHNESS_POINTS_PER_DAY = 0.5
+FRESHNESS_MAX_PENALTY = 20
+AGE_SQL = ("(julianday('now') - COALESCE(julianday(j.posted_at), julianday(j.first_seen_at), julianday('now')))")
+PRIORITY_SQL = (
+    f"(a.fit_score - MIN({FRESHNESS_MAX_PENALTY}.0, "
+    f"MAX(0.0, {AGE_SQL} - {FRESHNESS_GRACE_DAYS}) * {FRESHNESS_POINTS_PER_DAY}))"
+)
+FRESHNESS_COLUMNS = f"CAST({AGE_SQL} AS INTEGER) AS age_days, CAST(ROUND({PRIORITY_SQL}) AS INTEGER) AS priority"
+
+
 def now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
@@ -285,7 +300,7 @@ class Database:
     def list_jobs(self, min_score: int | None = None, status: str | None = None,
                   limit: int = 50) -> list[sqlite3.Row]:
         sql = (
-            "SELECT j.*, a.fit_score, a.resume, "
+            f"SELECT j.*, a.fit_score, a.resume, {FRESHNESS_COLUMNS}, "
             "(SELECT group_concat(DISTINCT s.source) FROM job_sightings s WHERE s.job_id = j.id) AS sources "
             "FROM jobs j LEFT JOIN job_analysis a ON a.job_id = j.id WHERE 1 = 1"
         )
@@ -296,7 +311,7 @@ class Database:
         if status:
             sql += " AND j.status = ?"
             args.append(status)
-        sql += " ORDER BY a.fit_score IS NULL, a.fit_score DESC, j.first_seen_at DESC LIMIT ?"
+        sql += f" ORDER BY a.fit_score IS NULL, {PRIORITY_SQL} DESC, a.fit_score DESC, j.first_seen_at DESC LIMIT ?"
         args.append(limit)
         return self.conn.execute(sql, args).fetchall()
 
@@ -312,8 +327,8 @@ class Database:
 
     def jobs_needing_contacts(self, min_score: int, limit: int | None = None) -> list[sqlite3.Row]:
         sql = (
-            "SELECT j.*, a.fit_score FROM jobs j JOIN job_analysis a ON a.job_id = j.id "
-            "WHERE j.status = 'analyzed' AND a.fit_score >= ? ORDER BY a.fit_score DESC, j.id"
+            f"SELECT j.*, a.fit_score, {FRESHNESS_COLUMNS} FROM jobs j JOIN job_analysis a ON a.job_id = j.id "
+            f"WHERE j.status = 'analyzed' AND a.fit_score >= ? ORDER BY {PRIORITY_SQL} DESC, a.fit_score DESC, j.id"
         )
         if limit:
             sql += f" LIMIT {int(limit)}"
@@ -379,7 +394,7 @@ class Database:
         if job_id is not None:
             sql += " AND c.job_id = ?"
             args.append(job_id)
-        sql += " ORDER BY a.fit_score DESC, c.job_id, c.rank_score DESC"
+        sql += f" ORDER BY {PRIORITY_SQL} DESC, a.fit_score DESC, c.job_id, c.rank_score DESC"
         if limit:
             sql += f" LIMIT {int(limit)}"
         return self.conn.execute(sql, args).fetchall()
@@ -471,7 +486,7 @@ class Database:
                  limit: int = 500) -> list[sqlite3.Row]:
         """Jobs with fit, resume and how far outreach has got on each."""
         sql = (
-            "SELECT j.*, a.fit_score, a.resume, "
+            f"SELECT j.*, a.fit_score, a.resume, {FRESHNESS_COLUMNS}, "
             "(SELECT COUNT(*) FROM contacts c WHERE c.job_id = j.id) AS n_contacts, "
             "(SELECT COUNT(*) FROM emails e WHERE e.job_id = j.id) AS n_emails, "
             "(SELECT COUNT(*) FROM emails e WHERE e.job_id = j.id AND e.status = 'sent') AS n_sent "
@@ -484,7 +499,7 @@ class Database:
         if status:
             sql += " AND j.status = ?"
             args.append(status)
-        sql += " ORDER BY a.fit_score IS NULL, a.fit_score DESC, j.first_seen_at DESC LIMIT ?"
+        sql += f" ORDER BY a.fit_score IS NULL, {PRIORITY_SQL} DESC, a.fit_score DESC, j.first_seen_at DESC LIMIT ?"
         args.append(limit)
         return self.conn.execute(sql, args).fetchall()
 

@@ -88,11 +88,15 @@ def cmd_jobs(args, config: Config, db: Database) -> int:
     if not rows:
         print("No jobs match.")
         return 0
-    print(f"{'id':>5}  {'fit':>3}  {'resume':<13}  {'company':<18}  {'title':<44}  {'location':<20}  {'status':<14}  sources")
+    print("Ordered by priority: the fit score, less up to 20 points once a posting is over a week old.")
+    print(f"{'id':>5}  {'pri':>3}  {'fit':>3}  {'age':>4}  {'resume':<13}  {'company':<18}  {'title':<44}  "
+          f"{'location':<20}  {'status':<14}  sources")
     for row in rows:
         fit = "" if row["fit_score"] is None else str(row["fit_score"])
+        priority = "" if row["priority"] is None else str(row["priority"])
+        age = f"{row['age_days']}d" if row["age_days"] is not None else ""
         print(
-            f"{row['id']:>5}  {fit:>3}  {_clip(row['resume'] or '', 13):<13}  {_clip(row['company'], 18):<18}  "
+            f"{row['id']:>5}  {priority:>3}  {fit:>3}  {age:>4}  {_clip(row['resume'] or '', 13):<13}  {_clip(row['company'], 18):<18}  "
             f"{_clip(row['title'], 44):<44}  {_clip(row['location'], 20):<20}  {row['status']:<14}  {row['sources'] or ''}"
         )
     return 0

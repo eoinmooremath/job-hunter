@@ -15,12 +15,15 @@
 </form>
 {% if rows %}
 <table class="plain">
-  <thead><tr><th class="num">Fit</th><th>Role</th><th>Company</th><th>Location</th><th>Resume</th>
+  <thead><tr><th class="num" title="Fit, less up to 20 points once a posting is over a week old">Priority</th>
+    <th class="num">Fit</th><th class="num">Age</th><th>Role</th><th>Company</th><th>Location</th><th>Resume</th>
     <th>Status</th><th class="num">Contacts</th><th class="num">Emails</th><th>Link</th></tr></thead>
   <tbody>
   {% for j in rows %}
     <tr>
+      <td class="num">{{ j.priority if j.priority is not none else '–' }}</td>
       <td class="num"><span class="fit {{ fit_class(j.fit_score) }}">{{ j.fit_score if j.fit_score is not none else '–' }}</span></td>
+      <td class="num muted">{{ j.age_days ~ 'd' if j.age_days is not none else '' }}</td>
       <td><a href="/jobs/{{ j.id }}">{{ j.title }}</a></td>
       <td>{{ j.company }}</td>
       <td class="muted">{{ j.location }}</td>
