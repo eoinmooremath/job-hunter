@@ -100,3 +100,11 @@ outreach:
     email worth reading.
   closing: "I would much rather talk than automate."
   opt_out: "If this is not relevant to you, say so and I will not write again."
+  # Sending (`job-hunter send` or the dashboard's "Send due now"). Off until you turn it on;
+  # while off, a send run only reports what it would send. SMTP details go in .env.
+  sending_enabled: false
+  daily_send_limit: 5            # emails per local day, at most
+  send_hours:                    # local time; nothing goes out outside this window
+    days: weekdays               # weekdays | every day | mon-fri | [mon, wed, fri]
+    start: 9                     # 9 or "09:30"
+    end: 17

@@ -1,0 +1,92 @@
+{% extends "base.html" %}
+{% block title %}Review queue{% endblock %}
+{% block content %}
+<h1>Review queue <span class="muted small-h">{{ cards|length }} draft{{ '' if cards|length == 1 else 's' }}</span></h1>
+<p class="hint">Edits are saved to the draft file and the database together. Approving sends nothing: approved
+  emails go out only when a send run happens, inside the sending window ({{ settings.send_hours.describe() }}),
+  and only if sending is turned on.</p>
+
+{% for c in cards %}
+{% set e = c.row %}
+<article class="card" id="email-{{ e.id }}">
+  <header>
+    <div>
+      <b>{{ e.contact_name }}</b> <span class="muted">&lt;{{ e.to_email }}&gt;</span>
+      <span class="badge role-{{ e.contact_role }}">{{ ROLE_LABELS.get(e.contact_role, e.contact_role) }}</span>
+      {% if c.contact and c.contact.title %}<span class="muted">{{ c.contact.title }}</span>{% endif %}
+    </div>
+    <div>{{ e.company }} · <a href="/jobs/{{ e.job_id }}">{{ e.job_title }}</a></div>
+    <div class="muted small">draft #{{ e.id }} · {{ e.variant }} · {{ e.resume or 'default' }} resume · written by {{ e.model }}
+      {% if e.file_path %}· <code>{{ e.file_path }}</code>{% endif %}</div>
+  </header>
+
+  {% if c.problem %}<div class="flash err">{{ c.problem }}</div>{% endif %}
+
+  {% if c.warnings %}
+  <div class="warnbox">
+    <b>Check before approving ({{ c.warnings|length }}):</b>
+    <ul>{% for w in c.warnings %}<li>{{ w }}</li>{% endfor %}</ul>
+  </div>
+  {% endif %}
+
+  {% if c.evidence %}
+  <details class="evidence" open>
+    <summary>What the model based the fit paragraph on</summary>
+    <ul>{% for ev in c.evidence %}<li>{{ ev.need }} &larr; <q>{{ ev.resume_quote }}</q></li>{% endfor %}</ul>
+  </details>
+  {% endif %}
+
+  <form method="post" action="/emails/{{ e.id }}/decide" class="draft-form" data-warnings="{{ c.warnings|length }}">
+    <label class="block">Subject <input type="text" name="subject" value="{{ c.subject }}" required></label>
+    <label class="block">Body <textarea name="body" rows="{{ [c.body.count('\n') + 3, 12]|max }}" required>{{ c.body }}</textarea></label>
+    {% if c.warnings %}
+    <label class="check"><input type="checkbox" name="checked" value="1" class="checked-box"> I've checked these warnings</label>
+    {% endif %}
+    <div class="actions">
+      <button type="submit" name="action" value="save" class="secondary">Save edits</button>
+      <button type="submit" name="action" value="approve" class="primary needs-check">Approve</button>
+      <span class="sep">or</span>
+      <input type="datetime-local" name="schedule_at" value="{{ suggested }}" aria-label="Send from (local time)">
+      <button type="submit" name="action" value="schedule" class="primary needs-check">Approve &amp; schedule</button>
+    </div>
+  </form>
+  <form method="post" action="/emails/{{ e.id }}/reject" class="inline confirm" data-confirm="Reject this draft? The contact will not be drafted again.">
+    <button type="submit" class="danger">Reject</button>
+  </form>
+</article>
+{% else %}
+<p class="muted">No drafts waiting. Run <code>job-hunter draft</code> to write more.</p>
+{% endfor %}
+
+<h2>Approved, waiting to send <span class="muted small-h">{{ waiting|length }}</span></h2>
+{% if waiting %}
+<table class="plain">
+  <thead><tr><th>#</th><th>To</th><th>Company / job</th><th>Variant</th><th>Send from</th><th>Change</th><th></th></tr></thead>
+  <tbody>
+  {% for w in waiting %}
+    <tr>
+      <td><a href="/emails/{{ w.id }}">{{ w.id }}</a></td>
+      <td>{{ w.contact_name }} <span class="muted">{{ w.to_email }}</span>
+        {% if w.do_not_contact %}<span class="badge st-rejected">do not contact</span>{% endif %}</td>
+      <td>{{ w.company }} · {{ w.job_title }}</td>
+      <td>{{ w.variant }}</td>
+      <td>{{ w.scheduled_at|local if w.scheduled_at else 'next send run' }}</td>
+      <td>
+        <form method="post" action="/emails/{{ w.id }}/schedule" class="inline">
+          <input type="datetime-local" name="schedule_at" value="" aria-label="New time">
+          <button type="submit" class="secondary small-btn">Set</button>
+        </form>
+      </td>
+      <td class="nowrap">
+        <form method="post" action="/emails/{{ w.id }}/unapprove" class="inline"><button class="secondary small-btn">Back to draft</button></form>
+        <form method="post" action="/emails/{{ w.id }}/reject" class="inline confirm" data-confirm="Reject this approved email?"><button class="danger small-btn">Reject</button></form>
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+<p class="hint">Leave the time empty and press Set to send at the next run.</p>
+{% else %}
+<p class="muted">Nothing approved is waiting.</p>
+{% endif %}
+{% endblock %}
