@@ -1,0 +1,367 @@
+"""Command line: job-hunter <command>. Run `job-hunter --help` for the list."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import sys
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+from . import analyze as analyze_step
+from . import contacts as contact_step
+from . import drafting
+from . import fit
+from .config import Config, load_config
+from .db import Database
+from .http import new_client
+from .hunter import Hunter
+from .ingest import ingest
+from .llm import LLMError, build_analyst, build_backend
+from .rocketreach import RocketReach
+from .search import SerpApi
+
+
+def _clip(value: str, width: int) -> str:
+    value = " ".join((value or "").split())
+    return value if len(value) <= width else value[: width - 1] + "…"
+
+
+def cmd_init(args) -> int:
+    config_path = Path(args.config)
+    if config_path.exists():
+        print(f"{config_path} already exists; leaving it alone.")
+    elif Path("config.example.yaml").exists():
+        shutil.copy("config.example.yaml", config_path)
+        print(f"Created {config_path} from config.example.yaml.")
+    else:
+        print("config.example.yaml not found here; run this from the project folder.")
+        return 1
+    config = load_config(config_path)
+    Database(config.database).close()
+    print(f"Database ready at {config.database}.")
+    missing = [p.path for p in config.resume_profiles() if not p.read()]
+    if missing:
+        print("Next: save your resume at " + ", ".join(missing) + " so roles can be scored against it.")
+    return 0
+
+
+def cmd_ingest(args, config: Config, db: Database) -> int:
+    with new_client() as client:
+        report = ingest(db, config, client, os.environ, only=set(args.only) if args.only else None)
+    print(f"\n{report.fetched} postings fetched, {report.kept} matched your filters, {report.new} new.")
+    if report.boards_discovered:
+        print(f"{report.boards_discovered} company job boards added to the watch list.")
+    for error in report.errors:
+        print(f"  problem: {error}")
+    return 0
+
+
+def cmd_analyze(args, config: Config, db: Database) -> int:
+    for profile in config.resume_profiles():
+        if not profile.read():
+            print(f"No resume at {profile.path}: postings it applies to will be read but not scored for fit.")
+    analyst = build_analyst(config.llm)
+    print(f"Reading postings with {analyst.parse_model} and checking resumes with {analyst.fit_model} "
+          f"({config.llm.provider}).")
+    try:
+        done, failed = analyze_step.analyze_jobs(db, analyst, config, args.limit, rescore=args.rescore)
+    except LLMError as exc:
+        print(f"Stopped: {exc}")
+        return 1
+    print(f"\n{done} postings scored" + (f", {failed} failed." if failed else "."))
+    return 0
+
+
+def cmd_jobs(args, config: Config, db: Database) -> int:
+    rows = db.list_jobs(min_score=args.min_score, status=args.status, limit=args.limit)
+    if not rows:
+        print("No jobs match.")
+        return 0
+    print(f"{'id':>5}  {'fit':>3}  {'resume':<13}  {'company':<18}  {'title':<44}  {'location':<20}  {'status':<14}  sources")
+    for row in rows:
+        fit = "" if row["fit_score"] is None else str(row["fit_score"])
+        print(
+            f"{row['id']:>5}  {fit:>3}  {_clip(row['resume'] or '', 13):<13}  {_clip(row['company'], 18):<18}  "
+            f"{_clip(row['title'], 44):<44}  {_clip(row['location'], 20):<20}  {row['status']:<14}  {row['sources'] or ''}"
+        )
+    return 0
+
+
+def _print_fit(analysis, score: int | None, resume_name: str) -> None:
+    """The requirement checklist behind a job's fit score."""
+    if not analysis.checks:
+        if score is None:
+            print("\nNot scored for fit.")
+        else:
+            print(f"\nFit: {score}, the model's own estimate from before scores were counted from a checklist. "
+                  "Run `job-hunter analyze --rescore` to replace it.")
+        return
+    shown = "not scored" if score is None else f"{score} of 100"
+    print(f"\nFit: {shown} against the {resume_name} resume ({fit.tally(analysis.checks)})")
+    for required, heading in ((True, f"Required (weight {fit.MUST_WEIGHT} each)"),
+                              (False, f"Preferred (weight {fit.NICE_WEIGHT} each)")):
+        group = [check for check in analysis.checks if check.required == required]
+        if not group:
+            continue
+        print(f"\n{heading}:")
+        for check in group:
+            print(f"  {'[' + check.verdict + ']':<9} {check.requirement}")
+            if check.evidence:
+                print(f"            resume: \"{check.evidence}\"")
+            if check.note:
+                print(f"            {check.note}")
+
+
+def cmd_show(args, config: Config, db: Database) -> int:
+    job = db.job(args.job_id)
+    if job is None:
+        print(f"No job with id {args.job_id}.")
+        return 1
+    print(f"{job['title']} at {job['company']}")
+    print(f"{job['location'] or 'location not stated'} | posted {job['posted_at'] or 'unknown'} | {job['status']}")
+    print(job["apply_url"] or job["url"])
+    analysis = db.analysis(job["id"])
+    if analysis is None:
+        print("\nNot analysed yet.")
+        return 0
+    print(f"\n{analysis.summary}")
+    lists = [
+        ("Responsibilities", analysis.responsibilities),
+        ("Likely hiring manager titles", analysis.hiring_manager_titles),
+        ("Likely recruiter titles", analysis.recruiter_titles),
+    ]
+    if not analysis.checks:  # with a checklist, the requirements are shown there instead
+        lists[1:1] = [("Must have", analysis.must_haves), ("Nice to have", analysis.nice_to_haves)]
+    for heading, items in lists:
+        if items:
+            print(f"\n{heading}:")
+            for item in items:
+                print(f"  - {item}")
+    _print_fit(analysis, db.analysis_score(job["id"]), db.analysis_resume(job["id"]))
+    for contact in db.contacts(job["id"]):
+        flag = " (do not contact)" if contact["do_not_contact"] else ""
+        print(f"\nContact: {contact['name']}, {contact['title']} [{contact['role']}]{flag}")
+        print(f"  {contact['email'] or 'no address'} ({contact['email_status'] or 'unchecked'}, via {contact['email_source'] or '-'})")
+        print(f"  {contact['rank_reason']}")
+    return 0
+
+
+def cmd_contacts(args, config: Config, db: Database) -> int:
+    serp_key = os.environ.get("SERPAPI_KEY", "")
+    rr_key, hunter_key = os.environ.get("ROCKETREACH_API_KEY", ""), os.environ.get("HUNTER_API_KEY", "")
+    if not (hunter_key or rr_key):
+        print("Set HUNTER_API_KEY in .env first: it turns a name into a work address.")
+        return 1
+    if not (serp_key or rr_key):
+        print("No SERPAPI_KEY: asking Hunter who it knows at each company, which costs more credits "
+              "and finds fewer specific people.")
+    if not hunter_key:
+        print("No HUNTER_API_KEY: every address will cost a RocketReach lookup and none will be verified.")
+    finders = [name for name, key in (("web search", serp_key), ("RocketReach", rr_key)) if key] or ["Hunter"]
+    print(f"Finding people with {' + '.join(finders)}; ranking with {config.llm.rank_model or config.llm.parse_model}.")
+    analyst = build_analyst(config.llm)
+    with new_client() as client:
+        web = SerpApi(client, serp_key, lambda a, c: db.log_usage("serpapi", a, c)) if serp_key else None
+        rocketreach = RocketReach(client, rr_key, lambda a, c: db.log_usage("rocketreach", a, c)) if rr_key else None
+        hunter = Hunter(client, hunter_key, lambda a, c: db.log_usage("hunter", a, c)) if hunter_key else None
+        report = contact_step.find_contacts(db, config.contacts, analyst, rocketreach, hunter,
+                                            job_id=args.job, limit=args.limit, web=web)
+    print(f"\n{report.jobs} jobs processed, {report.contacts} contacts with a usable address, "
+          f"{report.lookups} RocketReach lookups used.")
+    for note in report.notes:
+        print(f"  note: {note}")
+    return 0
+
+
+def cmd_people(args, config: Config, db: Database) -> int:
+    rows = db.contacts(args.job)
+    if not rows:
+        print("No contacts yet.")
+        return 0
+    for row in rows:
+        flag = "  DO NOT CONTACT" if row["do_not_contact"] else ""
+        print(f"#{row['job_id']} {_clip(row['company'], 18):<18} {_clip(row['name'], 24):<24} "
+              f"{_clip(row['title'], 34):<34} {row['email'] or '-':<34} {row['email_status'] or '-'}{flag}")
+    return 0
+
+
+def cmd_draft(args, config: Config, db: Database) -> int:
+    if not any(p.read() for p in config.resume_profiles()):
+        paths = ", ".join(p.path for p in config.resume_profiles())
+        print(f"Save your resume at {paths} first: every claim in an email is checked against it.")
+        return 1
+    if not config.sender.name:
+        print("Fill in the sender section of config.yaml first (at least your name).")
+        return 1
+    model = config.llm.draft_model or config.llm.parse_model
+    if not config.llm.draft_model:
+        print(f"llm.draft_model is not set, so {model} will write. It was chosen for parsing, not prose.")
+    drafter = drafting.Drafter(build_backend(config.llm), model, config.sender, config.outreach)
+    report = drafting.create_drafts(db, config, drafter, job_id=args.job, limit=args.limit)
+    print(f"\n{report.created} drafts written, {report.with_warnings} with something to check"
+          + (f", {report.failed} failed." if report.failed else "."))
+    for note in report.notes:
+        print(f"  note: {note}")
+    if report.created:
+        print(f"Read and edit them in {config.drafts_dir}, then `job-hunter approve <id>`. Nothing is sent.")
+    elif not report.notes:
+        print("No contacts are waiting for a draft. Run `job-hunter contacts` first.")
+    return 0
+
+
+def cmd_drafts(args, config: Config, db: Database) -> int:
+    rows = db.emails(args.status)
+    if not rows:
+        print("No drafts yet.")
+        return 0
+    print(f"{'id':>4}  {'status':<9} {'variant':<17} {'to':<24} {'company':<16} {'check':>5}  file")
+    for row in rows:
+        checks = len(json.loads(row["warnings"]))
+        print(f"{row['id']:>4}  {row['status']:<9} {row['variant']:<17} {_clip(row['contact_name'], 24):<24} "
+              f"{_clip(row['company'], 16):<16} {checks or '':>5}  {row['file_path']}")
+    return 0
+
+
+def cmd_approve(args, config: Config, db: Database) -> int:
+    try:
+        subject, body = drafting.approve(db, args.email_id, checked=args.checked)
+    except drafting.NeedsCheck as exc:
+        print(f"Draft {args.email_id} has points to check first:")
+        for warning in exc.warnings:
+            print(f"  - {warning}")
+        print("Fix the text in the draft file if needed, then approve again with --checked.")
+        return 1
+    except ValueError as exc:
+        print(f"Not approved: {exc}")
+        return 1
+    print(f"Approved draft {args.email_id}: \"{subject}\" ({len(body.split())} words). It has not been sent.")
+    return 0
+
+
+def cmd_reject(args, config: Config, db: Database) -> int:
+    try:
+        drafting.reject(db, args.email_id)
+    except ValueError as exc:
+        print(f"Not rejected: {exc}")
+        return 1
+    print(f"Rejected draft {args.email_id}. That contact will not be drafted again.")
+    return 0
+
+
+def cmd_watch(args, config: Config, db: Database) -> int:
+    added = db.add_company(args.ats, args.slug, args.name or "", origin="manual")
+    print(f"{'Added' if added else 'Already watching'} {args.ats}/{args.slug}.")
+    return 0
+
+
+def cmd_watchlist(args, config: Config, db: Database) -> int:
+    for entry in config.watchlist:
+        db.add_company(entry.ats, entry.slug, entry.name, origin="config")
+    for row in db.companies():
+        state = f"error: {_clip(row['last_error'], 60)}" if row["last_error"] else (row["last_fetched_at"] or "not fetched yet")
+        print(f"{row['ats']:<11} {row['slug']:<28} {row['origin']:<10} {state}")
+    return 0
+
+
+def cmd_status(args, config: Config, db: Database) -> int:
+    for key, value in sorted(db.counts().items()):
+        print(f"{key.replace('_', ' '):<22} {value}")
+    usage = db.usage_summary()
+    if usage:
+        print("\nAPI use so far:")
+        for row in usage:
+            print(f"  {row['service']:<12} {row['action']:<18} {row['calls']:>5} calls  {row['credits'] or 0:g} credits")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="job-hunter", description=__doc__)
+    parser.add_argument("--config", default="config.yaml", help="path to the config file")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    sub.add_parser("init", help="create config.yaml and the database")
+
+    p = sub.add_parser("ingest", help="fetch postings from the enabled sources")
+    p.add_argument("--only", action="append", choices=["ats", "jsearch", "apify_linkedin"],
+                   help="run just this source (repeatable), whether or not it is enabled")
+
+    p = sub.add_parser("analyze", help="have the model read new postings and score fit")
+    p.add_argument("--limit", type=int, help="analyse at most this many")
+    p.add_argument("--rescore", action="store_true",
+                   help="also check your resume again against every posting read earlier "
+                        "(after changing a resume; the postings are not re-read)")
+
+    p = sub.add_parser("jobs", help="list stored jobs, best fit first")
+    p.add_argument("--min-score", type=int)
+    p.add_argument("--status")
+    p.add_argument("--limit", type=int, default=50)
+
+    p = sub.add_parser("show", help="show one job with its analysis and contacts")
+    p.add_argument("job_id", type=int)
+
+    p = sub.add_parser("contacts", help="find people and addresses for well-matched jobs")
+    p.add_argument("--job", type=int, help="do just this job id, whatever its score")
+    p.add_argument("--limit", type=int, help="process at most this many jobs")
+
+    p = sub.add_parser("people", help="list the contacts found so far")
+    p.add_argument("--job", type=int)
+
+    p = sub.add_parser("draft", help="write an email for each contact with a usable address (sends nothing)")
+    p.add_argument("--job", type=int, help="draft only for this job id")
+    p.add_argument("--limit", type=int, help="write at most this many")
+
+    p = sub.add_parser("drafts", help="list drafted emails and where their files are")
+    p.add_argument("--status", choices=["draft", "approved", "rejected", "sent"])
+
+    p = sub.add_parser("approve", help="approve a draft as edited in its file (sends nothing)")
+    p.add_argument("email_id", type=int)
+    p.add_argument("--checked", action="store_true", help="confirm you have dealt with the draft's warnings")
+
+    p = sub.add_parser("reject", help="discard a draft")
+    p.add_argument("email_id", type=int)
+
+    p = sub.add_parser("watch", help="add a company job board to the watch list")
+    p.add_argument("ats", choices=["greenhouse", "lever", "ashby"])
+    p.add_argument("slug")
+    p.add_argument("--name")
+
+    sub.add_parser("watchlist", help="list the company job boards being polled")
+    sub.add_parser("status", help="counts and API use")
+    return parser
+
+
+COMMANDS = {
+    "ingest": cmd_ingest, "analyze": cmd_analyze, "jobs": cmd_jobs, "show": cmd_show,
+    "contacts": cmd_contacts, "people": cmd_people, "watch": cmd_watch,
+    "draft": cmd_draft, "drafts": cmd_drafts, "approve": cmd_approve, "reject": cmd_reject,
+    "watchlist": cmd_watchlist, "status": cmd_status,
+}
+
+
+def main(argv: list[str] | None = None) -> int:
+    # Postings contain every script under the sun; never crash on a console that can't show one.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+    load_dotenv()
+    args = build_parser().parse_args(argv)
+    if args.command == "init":
+        return cmd_init(args)
+    try:
+        config = load_config(args.config)
+    except FileNotFoundError as exc:
+        print(f"{exc}\nRun `job-hunter init` first.")
+        return 1
+    db = Database(config.database)
+    try:
+        return COMMANDS[args.command](args, config, db)
+    finally:
+        db.close()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

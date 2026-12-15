@@ -1,0 +1,12 @@
+# Secrets and personal settings
+.env
+config.yaml
+
+# Everything the pipeline collects: postings, contacts, emails, your resume.
+# This must never reach a public repository.
+data/
+
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/

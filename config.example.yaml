@@ -1,0 +1,102 @@
+# Copy to config.yaml and edit. config.yaml is git-ignored; API keys go in .env, not here.
+
+# Where everything is stored (git-ignored).
+database: data/job_hunter.db
+
+# Your resume as plain text or Markdown. Used to score how well each role fits you.
+resume_path: data/master_resume.md
+
+# Or several versions, chosen by job title. Each job is scored against, and its email written
+# from, the first resume whose `match_titles` appears in the job's title; a resume with no
+# `match_titles` is the default. `title` is how you describe yourself for those jobs.
+# resumes:
+#   - name: senior
+#     path: data/resumes/senior.md
+#     title: Staff Data Scientist
+#     match_titles: [staff, principal, lead, head, director]
+#   - name: standard
+#     path: data/resumes/standard.md
+#     title: Data Scientist
+#     match_titles: []
+
+# Keyword searches, used by the JSearch and LinkedIn sources.
+searches:
+  - keywords: "data scientist"
+    location: "United States"
+
+# Free checks applied to every posting before anything is stored or sent to Claude.
+# Terms match whole words or phrases, ignoring case. An empty include list keeps everything.
+filters:
+  title_include: ["data scientist", "machine learning engineer", "applied scientist"]
+  title_exclude: ["intern", "internship", "director", "vp"]
+  location_include: []   # e.g. ["US", "USA", "United States", "Remote", "NY", "CA"]
+  location_exclude: []   # e.g. ["France", "EMEA", "India"]: "Remote" alone also matches roles abroad
+  max_age_days: 30       # aggregator results only; a role on a company's own board is
+                         # open for as long as it is listed
+
+# Company job boards to poll directly. Boards found in aggregator apply links are added
+# to the database automatically; `job-hunter watchlist` shows the full list.
+watchlist:
+  - {ats: greenhouse, slug: databricks}
+  - {ats: lever, slug: palantir, name: Palantir}
+  - {ats: ashby, slug: ramp, name: Ramp}
+
+sources:
+  ats:
+    enabled: true          # Greenhouse, Lever, Ashby: free, no key
+  jsearch:
+    enabled: false         # needs RAPIDAPI_KEY
+    date_posted: week      # all | today | 3days | week | month
+    country: us
+    pages: 1               # each page is one billed request
+  apify_linkedin:
+    enabled: false         # needs APIFY_TOKEN
+    actor: sones~linkedin-jobs-scraper-lowcost
+    posted_within: week    # day | week | month | any
+    max_jobs_per_search: 50
+
+# Which models do the work. `ollama` runs them on this machine; `anthropic` uses Claude,
+# in which case the model names below are Claude ids such as claude-opus-5-5.
+llm:
+  provider: ollama
+  parse_model: qwen3.5:4b   # reads postings: high volume, so small and fast
+  fit_model: ""             # checks your resume against each requirement; blank = same as parse_model
+  rank_model: ""            # ranks contacts; blank = same as parse_model
+  draft_model: ""           # writes the emails; pick the strongest writer you can run, e.g. muse-glimmer:30b
+  ollama_host: http://localhost:11434
+  context_tokens: 16384     # must hold the instructions, your resume and one posting
+  effort: low               # Claude only
+
+# Phase 2: who to contact.
+contacts:
+  min_fit_score: 60                     # only look up people for jobs scoring at least this
+  per_job: 2                            # people to end up with per posting
+  candidates_per_search: 10
+  web_searches_per_job: 3                # SerpApi searches spent on one posting, at most
+  max_rocketreach_lookups_per_run: 10   # hard cap on paid lookups in one run
+  allow_accept_all: false               # keep addresses at domains that accept any address
+
+# Phase 3: the emails. Nothing is sent without your approval.
+# These details are added to each email by the program itself; the model never writes them.
+sender:
+  name: ""             # required before drafting
+  email: ""            # the address you will send from
+  phone: ""
+  calendar_url: ""     # a booking link, if you use one
+  linkedin_url: ""
+  process_url: ""      # public page or repository explaining how this pipeline works
+
+outreach:
+  # The experiment: the same paragraphs in two orders. Each new contact gets whichever version
+  # has been used least among people in the same role, so the two groups stay comparable.
+  variants: [disclosure_late, disclosure_early]
+  max_words: 220
+  temperature: 0.6     # local models only
+  # The fixed paragraphs. Write these in your own words; keep them true.
+  disclosure: >-
+    A note on how this reached you: I built a small pipeline that reads job postings, works out
+    who is likely to be hiring, and drafts a first version of this email. I read, edit and send
+    each one myself. It is also one of two versions I am testing, to learn what makes a cold
+    email worth reading.
+  closing: "I would much rather talk than automate."
+  opt_out: "If this is not relevant to you, say so and I will not write again."
