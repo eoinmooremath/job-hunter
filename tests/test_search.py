@@ -84,6 +84,15 @@ def test_parse_result_reads_all_three_layouts():
     assert parse_result({**labelled, "snippet": "Experience: Stripe · Location: Remote"}, "Ramp") is None
 
 
+def test_a_two_part_line_with_a_place_is_not_taken_for_a_title():
+    item = {"title": "Veera Patel - Ramp", "link": "https://www.linkedin.com/in/veera",
+            "rich_snippet": {"top": {"extensions": ["New York, New York, United States", "Ramp"]}}}
+    person = parse_result(item, "Ramp")
+    assert (person.title, person.location) == ("", "New York, New York, United States")
+    titled = {**item, "rich_snippet": {"top": {"extensions": ["Head of Engineering, New York", "Ramp"]}}}
+    assert parse_result(titled, "Ramp").title == "Head of Engineering, New York"
+
+
 def test_parse_result_drops_people_who_are_not_current_employees():
     assert [parse_result(item, "Ramp") for item in MANAGER_RESULTS[3:]] == [None, None, None, None]
 

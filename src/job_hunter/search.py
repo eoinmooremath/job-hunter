@@ -106,6 +106,24 @@ def _profile_line(item: dict) -> list[str]:
     return []
 
 
+_PLACE = re.compile(
+    r"\b(United States|USA|Area|Metropolitan|Greater|County|Bay Area|Remote|"
+    r"Alabama|Alaska|Arizona|Arkansas|California|Colorado|Connecticut|Delaware|Florida|Georgia|Hawaii|Idaho|"
+    r"Illinois|Indiana|Iowa|Kansas|Kentucky|Louisiana|Maine|Maryland|Massachusetts|Michigan|Minnesota|"
+    r"Mississippi|Missouri|Montana|Nebraska|Nevada|New Hampshire|New Jersey|New Mexico|New York|"
+    r"North Carolina|North Dakota|Ohio|Oklahoma|Oregon|Pennsylvania|Rhode Island|South Carolina|"
+    r"South Dakota|Tennessee|Texas|Utah|Vermont|Virginia|Washington|West Virginia|Wisconsin|Wyoming|"
+    r"District of Columbia|Canada|United Kingdom|India)\b"
+)
+_ROLE_WORD = re.compile(r"\b(engineer|manager|director|head|lead|recruiter|scientist|architect|vp|president|"
+                        r"founder|officer|partner|analyst|developer|designer|staff|principal|talent)\b", re.I)
+
+
+def _looks_like_place(text: str) -> bool:
+    """True for "New York, New York, United States" or "San Francisco Bay Area", not for a job title."""
+    return bool(_PLACE.search(text)) and not _ROLE_WORD.search(text)
+
+
 def _labelled(snippet: str, label: str) -> str:
     """Read one field from Google's other layout: "Experience: Ramp · Location: New York · ..."."""
     match = re.search(rf"{label}:\s*([^·]+)", snippet)
@@ -130,7 +148,11 @@ def parse_result(item: dict, company: str) -> Candidate | None:
     if len(line) >= 3:
         location, title, employer = line[0], line[1], line[2]
     elif len(line) == 2:
-        title, employer = line
+        # Two parts are "Title · Company", or "Location · Company" when the title is left out.
+        if _looks_like_place(line[0]):
+            location, employer = line
+        else:
+            title, employer = line
     else:
         employer = _labelled(snippet, "Experience")
         location = _labelled(snippet, "Location")
