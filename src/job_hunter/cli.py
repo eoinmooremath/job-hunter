@@ -287,14 +287,34 @@ def cmd_status(args, config: Config, db: Database) -> int:
     return 0
 
 
-def cmd_serve(args, config: Config, db: Database) -> int:
+SERVE_HOST = "127.0.0.1"  # the dashboard has no login, so it must never listen on other interfaces
+
+
+def cmd_serve(args, config: Config | None, db: Database | None) -> int:
+    import socket
+    import tempfile
+
     import uvicorn
 
     from .web import create_app
 
-    app = create_app(config.database, config_path=args.config)
-    print(f"Dashboard at http://127.0.0.1:{args.port}  (local only; Ctrl+C to stop)")
-    uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning")
+    with socket.socket() as probe:
+        try:
+            probe.bind((SERVE_HOST, args.port))
+        except OSError:
+            print(f"Port {args.port} is already in use (another dashboard?). Try --port {args.port + 1}.")
+            return 1
+    if args.demo:
+        from .web.demo import RAW_CONFIG, seed_demo
+
+        folder = Path(tempfile.mkdtemp(prefix="job-hunter-demo-"))
+        # Sending off and no mail server: the demo cannot send, whatever config.yaml and .env say.
+        app = create_app(seed_demo(folder), raw_config=RAW_CONFIG, env={}, banner="Demo data")
+        print(f"Demo data (made-up people at example.com) in {folder}. Nothing can be sent.")
+    else:
+        app = create_app(config.database, config_path=args.config)
+    print(f"Dashboard at http://{SERVE_HOST}:{args.port}  (local only; Ctrl+C to stop)")
+    uvicorn.run(app, host=SERVE_HOST, port=args.port, log_level="warning")
     return 0
 
 
@@ -392,6 +412,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("serve", help="open the local dashboard (binds to 127.0.0.1 only)")
     p.add_argument("--port", type=int, default=8765)
+    p.add_argument("--demo", action="store_true", help="show made-up demo data instead of yours (never sends)")
 
     p = sub.add_parser("send", help="send approved emails whose time has come (dry unless sending is on)")
     p.add_argument("--dry-run", action="store_true", help="report what would be sent, send nothing")
@@ -419,6 +440,8 @@ def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.command == "init":
         return cmd_init(args)
+    if args.command == "serve" and args.demo:
+        return cmd_serve(args, None, None)  # needs no config.yaml or database
     try:
         config = load_config(args.config)
     except FileNotFoundError as exc:

@@ -23,7 +23,7 @@ from ..sending import (
     MailerFactory, MailServer, SendingSettings, load_raw_config, local_now, next_send_slot, send_due,
     smtp_mailer, to_utc_iso,
 )
-from .readers import draft_text, read_analysis, read_json_list, save_draft
+from .readers import draft_text, file_fingerprint, read_analysis, read_json_list, save_draft
 
 HERE = Path(__file__).parent
 ROLES = ("hiring_manager", "recruiter", "other")
@@ -91,11 +91,12 @@ def redirect(path: str, msg: str = "", err: str = "", anchor: str = "") -> Redir
 
 def create_app(db_path: str | Path, config_path: str | Path = "config.yaml", raw_config: Mapping | None = None,
                mailer_factory: MailerFactory | None = None, env: Mapping[str, str] | None = None,
-               clock: Callable[[], datetime] | None = None) -> FastAPI:
+               clock: Callable[[], datetime] | None = None, banner: str = "") -> FastAPI:
     """Build the dashboard.
 
     `raw_config` (tests) replaces reading `config_path`; otherwise config.yaml is read again on
     every page, so a change to the sending settings takes effect without a restart.
+    `banner` is shown in the side bar on every page (the demo uses it).
     `mailer_factory` (tests) replaces the SMTP connection built from `env` (default: os.environ).
     """
     app = FastAPI(title="job-hunter", docs_url=None, redoc_url=None, openapi_url=None)
@@ -104,7 +105,8 @@ def create_app(db_path: str | Path, config_path: str | Path = "config.yaml", raw
     templates.env.filters["local"] = local_time
     templates.env.filters["safe_url"] = safe_url
     templates.env.globals.update(fit_class=fit_class, rate=rate, ROLE_LABELS=ROLE_LABELS,
-                                 OUTCOME_LABELS=OUTCOME_LABELS, OUTCOMES=OUTCOMES, ROLES=ROLES, VARIANTS=VARIANTS)
+                                 OUTCOME_LABELS=OUTCOME_LABELS, OUTCOMES=OUTCOMES, ROLES=ROLES, VARIANTS=VARIANTS,
+                                 banner=banner)
     now = clock or local_now
 
     def get_db() -> Iterator[Database]:
@@ -204,6 +206,7 @@ def create_app(db_path: str | Path, config_path: str | Path = "config.yaml", raw
             subject, body, problem = draft_text(row)
             contact = db.conn.execute("SELECT * FROM contacts WHERE id = ?", (row["contact_id"],)).fetchone()
             cards.append({"row": row, "subject": subject, "body": body, "problem": problem, "contact": contact,
+                          "fingerprint": file_fingerprint(row),
                           "warnings": read_json_list(row["warnings"]), "evidence": read_json_list(row["evidence"])})
         current = settings()
         return render(request, db, "review.html", cards=cards, waiting=db.approved_unsent(),
@@ -211,7 +214,8 @@ def create_app(db_path: str | Path, config_path: str | Path = "config.yaml", raw
 
     @app.post("/emails/{email_id}/decide")
     def decide(email_id: int, action: str = Form(...), subject: str = Form(""), body: str = Form(""),
-               checked: str = Form(""), schedule_at: str = Form(""), db: Database = Depends(get_db)):
+               checked: str = Form(""), schedule_at: str = Form(""), file_hash: str = Form(""),
+               db: Database = Depends(get_db)):
         row = email_or_404(db, email_id)
         anchor = f"email-{email_id}"
         if row["status"] != "draft":
@@ -227,7 +231,7 @@ def create_app(db_path: str | Path, config_path: str | Path = "config.yaml", raw
             except ValueError as exc:
                 return redirect("/review", err=str(exc), anchor=anchor)
         try:
-            save_draft(db, row, subject, body)
+            save_draft(db, row, subject, body, expected=file_hash)
         except ValueError as exc:
             return redirect("/review", err=f"Not saved: {exc}", anchor=anchor)
         if action == "save":
@@ -298,6 +302,15 @@ def create_app(db_path: str | Path, config_path: str | Path = "config.yaml", raw
             return redirect(f"/emails/{email_id}", msg="Back in the send queue. It goes at the next send run.")
         return redirect(f"/emails/{email_id}", err="Only a failed, unsent email can be retried.")
 
+    @app.post("/emails/{email_id}/resolve")
+    def resolve(email_id: int, sent: str = Form(...), db: Database = Depends(get_db)):
+        email_or_404(db, email_id)
+        if not db.resolve_sending(email_id, was_sent=sent == "1"):
+            return redirect(f"/emails/{email_id}", err="Only an email left 'sending' can be settled this way.")
+        if sent == "1":
+            return redirect(f"/emails/{email_id}", msg="Marked sent. Set an outcome when you hear back.")
+        return redirect(f"/emails/{email_id}", msg="Marked failed. Retry it if you want it sent.")
+
     # ---- sent log and one email -------------------------------------------------------
 
     @app.get("/sent", response_class=HTMLResponse)
@@ -310,7 +323,7 @@ def create_app(db_path: str | Path, config_path: str | Path = "config.yaml", raw
         timeline = [{"kind": "drafted", "at": row["created_at"], "note": f"by {row['model']}"}]
         events = [dict(e) for e in db.events(email_id)]
         kinds = {e["kind"] for e in events}
-        if row["decided_at"] and row["status"] in ("approved", "sent", "failed") and "approved" not in kinds:
+        if row["decided_at"] and row["status"] in ("approved", "sending", "sent", "failed") and "approved" not in kinds:
             timeline.append({"kind": "approved", "at": row["decided_at"], "note": ""})
         if row["decided_at"] and row["status"] == "rejected" and "rejected" not in kinds:
             timeline.append({"kind": "rejected", "at": row["decided_at"], "note": ""})

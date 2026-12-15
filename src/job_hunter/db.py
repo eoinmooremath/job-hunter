@@ -508,7 +508,8 @@ class Database:
             "(SELECT at FROM email_events v WHERE v.email_id = e.id ORDER BY v.at DESC, v.id DESC LIMIT 1) "
             "AS last_event_at "
             "FROM emails e JOIN contacts c ON c.id = e.contact_id JOIN jobs j ON j.id = e.job_id "
-            "WHERE e.status IN ('sent', 'failed') ORDER BY COALESCE(e.sent_at, e.decided_at) DESC, e.id DESC"
+            "WHERE e.status IN ('sent', 'sending', 'failed') "
+            "ORDER BY COALESCE(e.sent_at, e.decided_at) DESC, e.id DESC"
         ).fetchall()
 
     # ---- sending ------------------------------------------------------------------
@@ -545,14 +546,15 @@ class Database:
 
     def sent_count_since(self, since_utc: str) -> int:
         return self.conn.execute(
-            "SELECT COUNT(*) FROM emails WHERE status = 'sent' AND sent_at >= ?", (since_utc,)
+            "SELECT COUNT(*) FROM emails WHERE (status = 'sent' AND sent_at >= ?) OR status = 'sending'",
+            (since_utc,),
         ).fetchone()[0]
 
     def address_already_sent(self, address: str, other_than: int) -> bool:
         """True if some other email to this address has gone out already."""
         row = self.conn.execute(
             "SELECT 1 FROM emails WHERE lower(to_email) = lower(?) AND id != ? "
-            "AND (status = 'sent' OR sent_at IS NOT NULL) LIMIT 1", (address, other_than)
+            "AND (status IN ('sent', 'sending') OR sent_at IS NOT NULL) LIMIT 1", (address, other_than)
         ).fetchone()
         return row is not None
 
@@ -579,6 +581,33 @@ class Database:
             "UPDATE emails SET status = 'failed', send_error = ? WHERE id = ?", (error, email_id)
         )
         self.add_event(email_id, "send_failed", error)
+
+    def claim_for_sending(self, email_id: int) -> bool:
+        """Move an approved, unsent email to 'sending' just before it is handed to the mail server.
+
+        Only one run can win the claim. If the program dies between handing it over and recording
+        the result, the email stays 'sending' and is never sent again by itself: a person checks
+        the Sent folder and settles it with resolve_sending.
+        """
+        cur = self.conn.execute(
+            "UPDATE emails SET status = 'sending' WHERE id = ? AND status = 'approved' AND sent_at IS NULL",
+            (email_id,),
+        )
+        self.conn.commit()
+        return cur.rowcount == 1
+
+    def resolve_sending(self, email_id: int, was_sent: bool) -> bool:
+        """Settle an email left 'sending' by a run that died: it went out, or it did not (then 'failed')."""
+        row = self.conn.execute("SELECT status FROM emails WHERE id = ?", (email_id,)).fetchone()
+        if row is None or row["status"] != "sending":
+            return False
+        if was_sent:
+            self.mark_sent(email_id, "", now())
+            self.add_event(email_id, "note", "marked sent by hand after an interrupted run; "
+                                             "the sent time is when it was marked")
+        else:
+            self.mark_send_failed(email_id, "not sent: an interrupted run, checked by hand")
+        return True
 
     def retry_failed(self, email_id: int) -> bool:
         """Put a failed email back in the approved queue. Returns False if it was not failed."""

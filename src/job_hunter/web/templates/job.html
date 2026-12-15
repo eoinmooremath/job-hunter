@@ -36,7 +36,9 @@
       <td>{% if c.required is sameas true %}<span class="badge req">required</span>{% elif c.required is sameas false %}<span class="badge pref">preferred</span>{% else %}<span class="muted">?</span>{% endif %}</td>
       <td><span class="badge v-{{ c.verdict or 'none' }}">{{ c.verdict or '–' }}</span>
         {% if c.claimed and c.claimed != c.verdict %}<div class="muted small">model said {{ c.claimed }}</div>{% endif %}</td>
-      <td>{% if c.evidence %}<q>{{ c.evidence }}</q>{% endif %}</td>
+      <td>{% if c.skill %}<div><span class="badge">skill</span> {{ c.skill }}</div>{% endif %}
+        {% if c.evidence %}<q>{{ c.evidence }}</q>{% endif %}
+        {% for k, v in c.extra.items() %}<div class="muted small">{{ k }}{% if v != 'yes' %}: {{ v }}{% endif %}</div>{% endfor %}</td>
       <td class="muted">{{ c.note }}</td>
     </tr>
     {% endfor %}

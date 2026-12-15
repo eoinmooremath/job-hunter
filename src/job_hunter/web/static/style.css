@@ -59,6 +59,7 @@ table.checklist q { color: #333; }
 .st-approved { background: #fff1c9; color: #6d5200; }
 .st-sent { background: #dff3e5; color: #1b6234; }
 .st-failed { background: #fbdcdc; color: #8f1d1d; }
+.st-sending { background: #efe7fb; color: #5b3a99; }
 .st-rejected { background: #ececea; color: #555; }
 .role-hiring_manager { background: #efe6fb; color: #5a2d91; }
 .role-recruiter { background: #e2f1f6; color: #1d5f73; }
@@ -142,3 +143,4 @@ ol.timeline .note { font-size: 13px; margin-top: 2px; word-break: break-word; }
   nav.side .foot { display: none; }
   main { overflow-x: auto; }
 }
+.banner { background: #6b4e00; color: #fff; border-radius: 6px; padding: 4px 8px; margin-bottom: 8px; text-align: center; }

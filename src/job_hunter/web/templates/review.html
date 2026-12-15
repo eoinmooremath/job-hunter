@@ -37,6 +37,7 @@
   {% endif %}
 
   <form method="post" action="/emails/{{ e.id }}/decide" class="draft-form" data-warnings="{{ c.warnings|length }}">
+    <input type="hidden" name="file_hash" value="{{ c.fingerprint }}">
     <label class="block">Subject <input type="text" name="subject" value="{{ c.subject }}" required></label>
     <label class="block">Body <textarea name="body" rows="{{ [c.body.count('\n') + 3, 12]|max }}" required>{{ c.body }}</textarea></label>
     {% if c.warnings %}

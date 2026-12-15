@@ -1,3 +1,4 @@
+import re
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -199,3 +200,89 @@ def test_retry_a_failed_email(demo):
 @pytest.mark.parametrize("path", ["/emails/1/decide", "/emails/1/reject", "/emails/1/outcome"])
 def test_get_on_actions_is_not_allowed(demo, path):
     assert client(demo).get(path).status_code in (404, 405)
+
+
+# ---- extras: file guard, interrupted sends, newer checklist fields, demo, serve ------------
+
+
+def test_an_edit_made_on_disk_after_the_page_opened_is_not_overwritten(demo):
+    c = client(demo)
+    email_id = demo["clean"]
+    page = c.get("/review").text
+    fingerprint = re.search(rf'id="email-{email_id}".*?name="file_hash" value="([0-9a-f]+)"', page, re.S).group(1)
+    path = Path(db(demo).email(email_id)["file_path"])
+    path.write_text(path.read_text(encoding="utf-8") + "\nEdited in my editor.\n", encoding="utf-8")
+    response = c.post(f"/emails/{email_id}/decide", data={"action": "approve", "subject": "From the browser",
+                                                         "body": "Hi,\n\nBrowser text.", "file_hash": fingerprint})
+    assert "edited on disk" in response.text
+    assert path.read_text(encoding="utf-8").endswith("Edited in my editor.\n")
+    assert db(demo).email(email_id)["status"] == "draft"
+    # With the fresh fingerprint the edit goes through.
+    fresh = re.search(rf'id="email-{email_id}".*?name="file_hash" value="([0-9a-f]+)"', c.get("/review").text,
+                      re.S).group(1)
+    c.post(f"/emails/{email_id}/decide", data={"action": "save", "subject": "From the browser",
+                                               "body": "Hi,\n\nBrowser text.", "file_hash": fresh})
+    assert parse_file(path.read_text(encoding="utf-8")) == ("From the browser", "Hi,\n\nBrowser text.")
+
+
+def test_an_interrupted_send_can_be_settled_from_its_page(demo):
+    c = client(demo)
+    Database(demo["db_path"]).claim_for_sending(demo["due"])
+    page = c.get(f"/emails/{demo['due']}").text
+    assert "stopped before recording the result" in page
+    assert "sending" in c.get("/sent").text
+    c.post(f"/emails/{demo['due']}/resolve", data={"sent": "0"})
+    assert db(demo).email(demo["due"])["status"] == "failed"
+    assert "Only an email left" in c.post(f"/emails/{demo['due']}/resolve", data={"sent": "1"}).text
+
+
+def test_newer_checklist_fields_are_shown(demo):
+    view = read_analysis('{"checks": [{"requirement": "Python", "required": true, "verdict": "met", '
+                         '"skill": "Python", "too_few_years": true, "area": "software", "score": null}]}')
+    [check] = view.checks
+    assert check.skill == "Python" and check.extra == {"too few years": "yes", "area": "software"}
+    d = Database(demo["db_path"])
+    d.conn.execute("UPDATE job_analysis SET analysis_json = ? WHERE job_id = ?", (
+        '{"checks": [{"requirement": "Python", "required": true, "verdict": "met", "skill": "Python 3", '
+        '"too_few_years": true}]}', demo["jobs"][0]))
+    d.conn.commit()
+    page = client(demo).get(f"/jobs/{demo['jobs'][0]}").text
+    assert "Python 3" in page and "too few years" in page
+
+
+def test_the_demo_renders_and_cannot_send(tmp_path):
+    from job_hunter.web.demo import RAW_CONFIG, seed_demo
+
+    app = create_app(seed_demo(tmp_path), raw_config=RAW_CONFIG, env={}, banner="Demo data")
+    c = TestClient(app)
+    for path in ("/", "/jobs", "/review", "/sent", "/send", *(f"/jobs/{i}" for i in range(1, 7)),
+                 *(f"/emails/{i}" for i in range(1, 12))):
+        response = c.get(path)
+        assert response.status_code == 200, path
+        assert "Demo data" in response.text
+    assert "stopped before recording the result" in c.get("/emails/11").text
+    page = c.post("/send", data={}).text
+    assert "Dry run" in page
+    assert Database(tmp_path / "demo.db").email_status_counts().get("sent") == 3
+
+
+def test_serve_binds_to_localhost_only_and_checks_the_port(monkeypatch, tmp_path, capsys):
+    import socket
+
+    from job_hunter import cli
+
+    calls = {}
+    monkeypatch.setattr("uvicorn.run", lambda app, **kwargs: calls.update(kwargs))
+    monkeypatch.chdir(tmp_path)  # no config.yaml here: the demo needs none
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        free_port = probe.getsockname()[1]
+    assert cli.main(["serve", "--demo", "--port", str(free_port)]) == 0
+    assert calls == {"host": "127.0.0.1", "port": free_port, "log_level": "warning"}
+    assert "--host" not in cli.build_parser().format_help()
+    with socket.socket() as busy:
+        busy.bind(("127.0.0.1", 0))
+        busy.listen()
+        assert cli.main(["serve", "--demo", "--port", str(busy.getsockname()[1])]) == 1
+    assert "already in use" in capsys.readouterr().out
+

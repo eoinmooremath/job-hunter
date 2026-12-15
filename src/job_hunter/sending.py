@@ -8,8 +8,10 @@ Rules this module enforces, whoever calls it (the CLI or the dashboard):
   `outreach.send_hours` (local time).
 - Only approved, unsent emails are sent, never to a do-not-contact or suppressed address, and
   never to an address that has already been sent an email.
-- A send is attempted once. A failure parks the email as `failed` with the error; it is tried
-  again only when a person puts it back in the queue.
+- A send is attempted once. The email is claimed ('sending') before it is handed to the server,
+  so two runs cannot both send it, and one caught mid-send (the program died) is never sent
+  again by itself. A failure parks the email as `failed` with the error; it is tried again only
+  when a person puts it back in the queue.
 
 There is no open tracking: a tracking pixel makes a cold email look like bulk mail and hurts
 delivery. Replies are found by reading the inbox (check_replies).
@@ -396,6 +398,10 @@ def send_due(db: Database, settings: SendingSettings, mailer_factory: MailerFact
                 reason = _blocked_reason(db, fresh) if fresh else "deleted"
                 if reason:
                     item.detail = reason
+                    report.blocked.append(item)
+                    continue
+                if not db.claim_for_sending(row["id"]):
+                    item.detail = "another send run took it"
                     report.blocked.append(item)
                     continue
                 message = build_message(fresh, settings)

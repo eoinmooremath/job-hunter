@@ -300,3 +300,43 @@ def test_cli_send_is_dry_unless_turned_on(demo, tmp_path, capsys, monkeypatch):
 
 def test_utc_storage_of_local_times():
     assert to_utc_iso(datetime(2026, 12, 14, 9, 0, tzinfo=timezone.utc)) == "2026-12-14T09:00:00+00:00"
+
+
+# ---- the claim before sending ----------------------------------------------------------
+
+
+def test_an_email_caught_mid_send_is_never_sent_again(demo):
+    db, stub = Database(demo["db_path"]), StubMailer()
+    assert db.claim_for_sending(demo["due"]) and not db.claim_for_sending(demo["due"])  # one run wins
+    report = send_due(db, settings(), stub.connect, now=MONDAY_10AM)
+    assert stub.sent == [] and demo["due"] not in [i.email_id for i in report.sent]
+    assert db.email(demo["due"])["status"] == "sending"
+    # It counts toward today's limit, and nobody else at that address can be sent to meanwhile.
+    assert db.sent_count_since(to_utc_iso(MONDAY_10AM.replace(hour=0))) == 1
+    assert db.address_already_sent("SAM@example.com", other_than=0)
+
+
+def test_an_interrupted_send_is_settled_by_hand(demo):
+    db = Database(demo["db_path"])
+    db.claim_for_sending(demo["due"])
+    assert db.resolve_sending(demo["due"], was_sent=True)
+    row = db.email(demo["due"])
+    assert row["status"] == "sent" and row["sent_at"]
+    assert not db.resolve_sending(demo["due"], was_sent=False)  # only a 'sending' email
+    db.decide_email(demo["later"], "approved")
+    db.claim_for_sending(demo["later"])
+    assert db.resolve_sending(demo["later"], was_sent=False)
+    assert db.email(demo["later"])["status"] == "failed" and db.retry_failed(demo["later"])
+
+
+def test_each_sent_email_was_claimed_first(demo, monkeypatch):
+    db, stub, claimed = Database(demo["db_path"]), StubMailer(), []
+    original = db.claim_for_sending
+
+    def spy(email_id):
+        claimed.append((email_id, len(stub.sent)))  # what had been handed over when the claim was made
+        return original(email_id)
+
+    monkeypatch.setattr(db, "claim_for_sending", spy)
+    report = send_due(db, settings(), stub.connect, now=MONDAY_10AM)
+    assert [i.email_id for i in report.sent] == [demo["due"]] and claimed == [(demo["due"], 0)]

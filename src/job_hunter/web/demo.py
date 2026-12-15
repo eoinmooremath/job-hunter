@@ -1,0 +1,193 @@
+"""Made-up data for trying the dashboard without touching real data (`job-hunter serve --demo`).
+
+Every person and company here is invented, and every address is at example.com, a domain
+reserved for examples. The demo app is built with sending off and no mail server, so it cannot
+send anything whatever config.yaml or .env say.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import timedelta
+from pathlib import Path
+
+from ..db import Database
+from ..drafting import Draft, render_file
+from ..models import Candidate, JobPosting
+from ..sending import local_now, to_utc_iso
+
+SENDER = {"name": "Sam Example", "email": "sam.example@example.com"}
+RAW_CONFIG = {"sender": SENDER, "outreach": {"sending_enabled": False}}
+
+JOBS = [
+    ("Northwind Analytics", "Senior Data Scientist", "New York, NY", 84),
+    ("Contoso Labs", "Machine Learning Engineer", "Remote (US)", 76),
+    ("Fabrikam Health", "Applied Scientist", "Boston, MA", 68),
+    ("Tailspin Data", "Data Scientist, Growth", "Chicago, IL", 61),
+    ("Wingtip Robotics", "Staff ML Engineer", "Austin, TX", 47),
+    ("Adatum Retail", "Analytics Engineer", "Seattle, WA", None),
+]
+
+# job index, name, title, role
+PEOPLE = [
+    (0, "Dana Lee", "Director of Data Science", "hiring_manager"),
+    (0, "Riley Kim", "Technical Recruiter", "recruiter"),
+    (1, "Morgan Diaz", "Head of Machine Learning", "hiring_manager"),
+    (1, "Avery Patel", "Senior Recruiter", "recruiter"),
+    (2, "Jordan Chen", "Principal Scientist", "hiring_manager"),
+    (2, "Casey Brooks", "Talent Partner", "recruiter"),
+    (3, "Quinn Foster", "Data Science Manager", "hiring_manager"),
+    (3, "Taylor Nguyen", "Recruiting Lead", "recruiter"),
+    (4, "Sky Rivera", "ML Engineering Manager", "hiring_manager"),
+    (4, "Jamie Ortiz", "Recruiter", "recruiter"),
+    (1, "Drew Park", "Staff Engineer", "other"),
+]
+
+# person index, what happens to their email, warnings at drafting
+PLAN = [
+    (0, "draft", ["The number 120 appears in the email but not in your resume or the posting."]),
+    (1, "draft", []),
+    (2, "draft", ['Stock wording to rewrite: "passionate".']),
+    (3, "scheduled", []),
+    (4, "sent", []),
+    (5, "sent", []),
+    (6, "sent", []),
+    (7, "failed", []),
+    (8, "due", []),
+    (9, "opted_out", []),
+    (10, "interrupted", []),
+]
+
+CHECKS = [
+    {"requirement": "4+ years building production ML or analytics", "required": True, "verdict": "met",
+     "evidence": "Built and ran the forecasting service used for quarterly planning", "claimed": "met",
+     "skill": "Production ML systems"},
+    {"requirement": "Strong SQL and Python", "required": True, "verdict": "met",
+     "evidence": "Wrote the SQL pipelines in BigQuery", "claimed": "met", "skill": "SQL"},
+    {"requirement": "Experience with causal inference", "required": True, "verdict": "partly",
+     "evidence": "ran over 120 A/B tests", "claimed": "met", "skill": "Experimentation"},
+    {"requirement": "10+ years leading ML teams", "required": True, "verdict": "missing", "claimed": "partly",
+     "too_few_years": True, "note": "Asks for at least twice the years your skills list shows."},
+    {"requirement": "Kubernetes", "required": False, "verdict": "missing", "claimed": "partly",
+     "note": 'The model called this partly, but its quote is not in the resume: "deployed on k8s"'},
+    {"requirement": "dbt", "required": False, "verdict": "met", "evidence": "own the dbt and Snowflake models",
+     "claimed": "met", "skill": "dbt"},
+]
+
+BODY = """Hi {first},
+
+I'm a data scientist who builds experimentation and forecasting systems, and I'm writing about the {title} role on your team.
+
+You need someone who can take a model from notebook to production. I designed the experimentation framework six product teams use and ran over 120 A/B tests, and I own the dbt and Snowflake models behind our revenue dashboards.
+
+A note on how this reached you: I built a small pipeline that reads job postings and drafts a first version of this email. I read, edit and send each one myself.
+
+I would much rather talk than automate. Just reply to this email.
+
+If this is not relevant to you, say so and I will not write again.
+
+Sam Example"""
+
+
+def seed_demo(folder: Path) -> Path:
+    """Fill `folder` with a demo database and draft files. Returns the database path."""
+    folder.mkdir(parents=True, exist_ok=True)
+    drafts = folder / "drafts"
+    drafts.mkdir(exist_ok=True)
+    db_path = folder / "demo.db"
+    db = Database(db_path)
+    try:
+        _seed(db, drafts)
+    finally:
+        db.close()
+    return db_path
+
+
+def _address(name: str) -> str:
+    return name.lower().replace(" ", ".") + "@example.com"
+
+
+def _seed(db: Database, drafts: Path) -> None:
+    moment = local_now()
+    job_ids = []
+    for index, (company, title, location, score) in enumerate(JOBS):
+        job_id, _ = db.upsert_job(JobPosting(
+            source="demo", source_id=str(index), company=company, title=title, location=location,
+            url=f"https://example.com/jobs/{index}", company_domain="example.com",
+            description=f"{company} is hiring a {title}.\n\nYou will build models, run experiments and work with "
+                        "product teams.\n\nRequired: Python, SQL, 4+ years of experience.\nPreferred: dbt.",
+        ))
+        job_ids.append(job_id)
+        if score is None:
+            continue
+        analysis = {
+            "summary": f"A {title.lower()} role building models and experiments with product teams.",
+            "responsibilities": ["Build and ship models", "Design experiments", "Partner with product"],
+            "must_haves": [c["requirement"] for c in CHECKS if c["required"]],
+            "nice_to_haves": [c["requirement"] for c in CHECKS if not c["required"]],
+            "seniority": "senior", "team": "Data", "reports_to": "",
+            "hiring_manager_titles": ["Director of Data Science"], "recruiter_titles": ["Technical Recruiter"],
+            "named_contacts": [], "checks": CHECKS,
+        }
+        # Stored as raw JSON, as the analysis step stores it, so the demo does not depend on models.py.
+        db.conn.execute(
+            "INSERT INTO job_analysis (job_id, model, fit_score, analysis_json, created_at, resume) "
+            "VALUES (?, 'demo-model', ?, ?, ?, 'standard')",
+            (job_id, score, json.dumps(analysis), to_utc_iso(moment - timedelta(days=8))),
+        )
+        db.conn.execute("UPDATE jobs SET status = ? WHERE id = ?",
+                        ("contacts_found" if score >= 60 else "analyzed", job_id))
+    db.conn.commit()
+
+    contact_ids = []
+    for job_index, name, title, role in PEOPLE:
+        db.save_contact(job_ids[job_index], Candidate(name=name, title=title, email=_address(name),
+                                                      email_status="valid", found_via="web_search"),
+                        role, 80, "Title matches the team that is hiring.", "hunter")
+        contact_ids.append(db.conn.execute("SELECT id FROM contacts WHERE email = ?", (_address(name),)).fetchone()[0])
+
+    variants = ["disclosure_late", "disclosure_early"]
+    for i, (person, fate, warnings) in enumerate(PLAN):
+        job_index, name, _, _ = PEOPLE[person]
+        company, job_title = JOBS[job_index][0], JOBS[job_index][1]
+        address = _address(name)
+        draft = Draft(subject=f"{job_title} role at {company}", body=BODY.format(first=name.split()[0], title=job_title),
+                      variant=variants[(i // 2) % 2], warnings=warnings,
+                      evidence=[{"need": "Experimentation", "resume_quote": "ran over 120 A/B tests"},
+                                {"need": "Strong SQL", "resume_quote": "Wrote the SQL pipelines in BigQuery"}])
+        email_id = db.add_email(job_ids[job_index], contact_ids[person], address, draft.variant, "demo-writer",
+                                draft.subject, draft.body, json.dumps(draft.warnings), json.dumps(draft.evidence),
+                                resume="standard")
+        path = drafts / f"{email_id:04d}-demo.md"
+        path.write_text(render_file(email_id, name, address, company, job_title, draft, "demo-writer"), encoding="utf-8")
+        db.set_email_file(email_id, str(path))
+        if fate == "draft":
+            continue
+        days_ago = max(1, 9 - i) if fate in ("sent", "failed", "interrupted") else 0
+        written = to_utc_iso(moment - timedelta(days=days_ago, hours=20))
+        db.decide_email(email_id, "approved")
+        db.conn.execute("UPDATE emails SET created_at = ?, decided_at = ? WHERE id = ?", (written, written, email_id))
+        db.conn.commit()
+        if fate == "scheduled":
+            db.schedule_email(email_id, to_utc_iso(moment + timedelta(days=1)))
+        elif fate == "opted_out":
+            # They asked not to be contacted after the email was approved: a send run must skip it.
+            db.conn.execute("UPDATE contacts SET do_not_contact = 1 WHERE email = ?", (address,))
+            db.conn.commit()
+        elif fate in ("sent", "failed", "interrupted"):
+            db.claim_for_sending(email_id)
+            sent_at = to_utc_iso(moment - timedelta(days=days_ago))
+            if fate == "sent":
+                db.mark_sent(email_id, f"<demo-{email_id}@example.com>", sent_at)
+            elif fate == "failed":
+                db.mark_send_failed(email_id, "SMTPRecipientsRefused: 550 No such user")
+
+    sent = db.outreach_log()
+    first_sent = next((r for r in reversed(sent) if r["status"] == "sent"), None)
+    if first_sent is not None:
+        db.add_event(first_sent["id"], "reply", f"from {first_sent['to_email']}: Re: {first_sent['subject']} "
+                                                "(matched by thread)", ref="<demo-reply@example.com>")
+        db.set_outcome(first_sent["id"], "callback", "call booked for Thursday")
+    for service, action, credits in (("serpapi", "search", 1), ("serpapi", "search", 1), ("hunter", "email_finder", 1),
+                                     ("hunter", "email_verifier", 0.5), ("model", "draft_email", 0)):
+        db.log_usage(service, action, credits)

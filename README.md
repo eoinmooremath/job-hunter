@@ -175,21 +175,27 @@ recruiters are each split evenly.
 ```powershell
 uv run job-hunter serve              # http://127.0.0.1:8765
 uv run job-hunter serve --port 9000
+uv run job-hunter serve --demo       # made-up data in a temporary folder; needs no config, never sends
 ```
 
 It listens on 127.0.0.1 only, so nothing else on the network can reach it, and it has no login:
 it is for one person on their own machine. It reads the same database as the commands, which can
-keep running alongside it. Pages:
+keep running alongside it. If the port is taken (another dashboard is already open), it says so
+and stops. `--demo` shows invented people at example.com addresses, so you can try every button
+without touching your own data; it is built with sending off and no mail server. Pages:
 
 - **Overview**: jobs found and scored, contacts, emails by status, sent, replies, callbacks and
   interviews; the response rate of each email version split by the contact's role, shown as
   "2 of 7" so small numbers look small; and API credits used, in total and this month.
 - **Jobs**: every job with its fit score, resume, status and a link to the posting. A job's page
   shows the requirement checklist (requirement, required or preferred, verdict, the resume
-  passage, the note), the contacts and the emails.
+  passage or the skill that earned the credit, the note, and any other field a newer scorer
+  stores), the contacts and the emails.
 - **Review queue**: each draft with its recipient, role, company and job, the warnings and the
   resume evidence. Edit the subject and body in place; saving writes the draft file and the
-  database together, and an edit made in the file shows up here. Approve, reject, or approve and
+  database together, and an edit made in the file shows up here. If the file was edited on disk
+  after the page was opened, saving from the page leaves the file alone and says so, rather than
+  overwriting your editor's changes. Approve, reject, or approve and
   schedule for a local date and time. A draft with warnings cannot be approved until you tick
   "I've checked these warnings" (the same rule as `approve --checked`). Approved emails waiting to
   go are listed below, where you can change their time or put them back to draft.
@@ -214,7 +220,10 @@ enforces whichever way the run is started:
   goes at the next run. A draft, a rejected email or one already sent is never sent, nor is
   anything to an address marked do-not-contact, to an address an earlier email bounced from or
   was declined by ("not interested"), or to an address that has already had an email.
-- Each email is tried once. The Message-ID and the time sent are stored. A failure marks the email
+- Each email is tried once. Just before it is handed to the mail server it is marked `sending`,
+  so two runs cannot both send it. If the program stops at that moment, the email stays `sending`
+  and is never sent again by itself: its page asks you to look in your Sent folder and mark it
+  sent or failed. The Message-ID and the time sent are stored. A failure marks the email
   `failed` with the error, shown in the sent log; it is not tried again until you press "Retry".
   A refused recipient does not stop the run; a server error does.
 

@@ -6,8 +6,9 @@ still changing: unknown keys are ignored and missing ones get a sensible blank.
 
 from __future__ import annotations
 
+import hashlib
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -23,6 +24,22 @@ class CheckLine:
     evidence: str = ""
     note: str = ""
     claimed: str = ""
+    skill: str = ""  # the skill from skills.yaml that earned the credit, when scoring by skills
+    extra: dict[str, str] = field(default_factory=dict)  # other keys a newer scorer stores, shown as-is
+
+
+# Keys _check reads itself; anything else on a check is shown under "extra".
+READ_KEYS = {"requirement", "text", "name", "need", "verdict", "status", "result", "evidence", "resume_quote",
+             "quote", "note", "notes", "reason", "claimed", "required", "kind", "importance", "priority", "level",
+             "type", "skill", "skills"}
+
+
+def _extra_value(value: Any) -> str:
+    if isinstance(value, bool):
+        return "yes" if value else ""
+    if isinstance(value, Mapping):
+        return ", ".join(f"{k}: {_text(v)}" for k, v in value.items() if _text(v))
+    return _text(value)
 
 
 @dataclass
@@ -93,6 +110,9 @@ def _check(item: Any) -> CheckLine | None:
         evidence=_text(evidence),
         note=_text(item.get("note") or item.get("notes") or item.get("reason")),
         claimed=_text(item.get("claimed")).lower(),
+        skill=_text(item.get("skill") or item.get("skills")),
+        extra={key.replace("_", " "): text for key, value in item.items()
+               if key not in READ_KEYS and (text := _extra_value(value))},
     )
 
 
@@ -142,6 +162,22 @@ def draft_text(row: Mapping) -> tuple[str, str, str]:
     return row["subject"], row["body"], ""
 
 
+def file_fingerprint(row: Mapping) -> str:
+    """A short hash of the draft file as it is now, or "" if there is none.
+
+    The review page sends it back with an edit, so an edit made in an editor after the page was
+    opened is noticed instead of overwritten.
+    """
+    path = Path(row["file_path"]) if row["file_path"] else None
+    if not path or not path.is_file():
+        return ""
+    return hashlib.sha256(path.read_bytes()).hexdigest()[:16]
+
+
+class FileChanged(ValueError):
+    """The draft file was edited on disk after the page showing it was opened."""
+
+
 def clean_edit(subject: str, body: str) -> tuple[str, str]:
     """Tidy text from the form and refuse what the draft file could not hold."""
     subject = " ".join((subject or "").split())
@@ -156,13 +192,19 @@ def clean_edit(subject: str, body: str) -> tuple[str, str]:
     return subject, body
 
 
-def save_draft(db: Database, row: Mapping, subject: str, body: str) -> tuple[str, str]:
+def save_draft(db: Database, row: Mapping, subject: str, body: str, expected: str = "") -> tuple[str, str]:
     """Write edited text to the draft file (keeping its # notes) and to the database.
 
-    After this, drafting.approve reads back exactly this text from the file.
+    After this, drafting.approve reads back exactly this text from the file. With `expected`
+    (file_fingerprint as the page saw it), a file changed on disk since then is left alone and
+    FileChanged is raised.
     """
     if row["status"] != "draft":
         raise ValueError(f"Email {row['id']} is {row['status']}; only drafts can be edited.")
+    if expected and file_fingerprint(row) not in ("", expected):
+        raise FileChanged(f"the draft file was edited on disk after this page was opened, so it was left as "
+                          f"it is. Your browser edits were not saved: go back to copy them, reload, and apply "
+                          f"them again.")
     subject, body = clean_edit(subject, body)
     if row["file_path"]:
         path = Path(row["file_path"])

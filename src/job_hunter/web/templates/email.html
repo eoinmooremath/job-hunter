@@ -15,6 +15,15 @@
   {% elif row.status == 'approved' %}Approved; sends {{ ('from ' ~ row.scheduled_at|local(True)) if row.scheduled_at else 'at the next send run' }}
   {% endif %}
 </p>
+{% if row.status == 'sending' %}
+<div class="flash err">A send run handed this email to the mail server but stopped before recording the result.
+  It is never resent by itself. Look in your Sent folder, then say what happened:
+  <form method="post" action="/emails/{{ row.id }}/resolve" class="inline">
+    <button name="sent" value="1" class="secondary">It is in Sent: mark it sent</button>
+    <button name="sent" value="0" class="secondary">It is not: mark it failed</button>
+  </form>
+</div>
+{% endif %}
 {% if row.send_error %}<div class="flash err">Send failed: {{ row.send_error }}. It will not be tried again until you retry it.</div>{% endif %}
 
 <div class="cols wide-left">

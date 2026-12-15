@@ -15,7 +15,8 @@
       <td>{{ e.company }}</td>
       <td><a href="/jobs/{{ e.job_id }}">{{ e.job_title }}</a></td>
       <td class="nowrap">{% if e.status == 'failed' %}<span class="badge st-failed">failed</span>
-        <div class="err-text small">{{ e.send_error }}</div>{% else %}{{ e.sent_at|local }}{% endif %}</td>
+        <div class="err-text small">{{ e.send_error }}</div>{% elif e.status == 'sending' %}<span class="badge st-sending">sending</span>
+        <div class="err-text small">interrupted: check your Sent folder</div>{% else %}{{ e.sent_at|local }}{% endif %}</td>
       <td>{{ e.variant }}</td>
       <td>{% if e.outcome %}<span class="badge oc-{{ e.outcome }}">{{ OUTCOME_LABELS.get(e.outcome, e.outcome) }}</span>{% else %}<span class="muted">none yet</span>{% endif %}</td>
       <td class="muted small">{{ e.last_event or '' }}{% if e.last_event_at %} · {{ e.last_event_at|local }}{% endif %}</td>
