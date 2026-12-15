@@ -113,3 +113,13 @@ document.querySelectorAll("button.confirm-btn").forEach(function (button) {
   });
   if (location.hash) focusCard(index); else cards[0].classList.add("current");
 })();
+
+// Wide tables scroll inside their own box instead of pushing the whole page sideways.
+document.querySelectorAll("main table.plain").forEach(function (table) {
+  if (table.parentElement.classList.contains("table-scroll")) return;
+  var box = document.createElement("div");
+  box.className = "table-scroll";
+  if (table.classList.contains("narrow")) box.classList.add("narrow");
+  table.parentNode.insertBefore(box, table);
+  box.appendChild(table);
+});

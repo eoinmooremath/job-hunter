@@ -10,6 +10,7 @@ import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import csv
+import hashlib
 import imaplib
 import io
 from typing import Callable, ContextManager, Iterator, Mapping
@@ -51,6 +52,16 @@ def local_time(value: str | None, with_year: bool = False) -> str:
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=timezone.utc)
     return moment.astimezone().strftime("%a %d %b %Y, %H:%M" if with_year else "%a %d %b, %H:%M")
+
+
+def asset_version() -> str:
+    """A short hash of the static files, added to their URLs so a browser never keeps stale CSS or JS."""
+    digest = hashlib.sha256()
+    for name in ("style.css", "app.js"):
+        path = HERE / "static" / name
+        if path.is_file():
+            digest.update(path.read_bytes())
+    return digest.hexdigest()[:10]
 
 
 def csv_safe(value) -> str:
@@ -133,7 +144,7 @@ def create_app(db_path: str | Path, config_path: str | Path = "config.yaml", raw
     templates.env.filters["safe_url"] = safe_url
     templates.env.globals.update(fit_class=fit_class, rate=rate, ROLE_LABELS=ROLE_LABELS,
                                  OUTCOME_LABELS=OUTCOME_LABELS, OUTCOMES=OUTCOMES, ROLES=ROLES, VARIANTS=VARIANTS,
-                                 banner=banner)
+                                 banner=banner, asset_version=asset_version())
     now = clock or local_now
 
     def get_db() -> Iterator[Database]:

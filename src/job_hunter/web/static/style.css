@@ -260,6 +260,10 @@ ol.timeline .note { font-size: 13px; margin-top: 2px; word-break: break-word; co
 .legend .key.s2 { background: var(--series-2); }
 .legend .key.line { height: 2px; width: 14px; border-radius: 1px; vertical-align: 3px; }
 .chart-table { margin-top: 8px; font-size: 12px; }
+.table-scroll { overflow-x: auto; border-radius: 12px; border: 1px solid var(--line); box-shadow: var(--shadow); background: var(--panel); }
+.table-scroll.narrow { display: inline-block; max-width: 100%; }
+.table-scroll > table.plain { border: 0; box-shadow: none; border-radius: 0; }
+.chart-card .table-scroll { box-shadow: none; }
 .chart-table summary { cursor: pointer; color: var(--muted); }
 .chart-table table { margin-top: 6px; box-shadow: none; }
 .tip { position: fixed; z-index: 50; pointer-events: none; background: var(--panel); color: var(--ink);

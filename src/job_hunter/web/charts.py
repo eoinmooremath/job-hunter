@@ -34,6 +34,13 @@ def _nice_max(value: float) -> int:
     return int(10 * power)
 
 
+def _ticks(top: int) -> list[int]:
+    """Evenly spaced, round tick values from 0 to `top` (a _nice_max value)."""
+    if top <= 5:
+        return list(range(0, top + 1))
+    return [0, top // 2, top] if top % 2 == 0 else [0, top]
+
+
 def _top_rounded_bar(x: float, y: float, w: float, h: float, r: float = 4) -> str:
     """A column with a rounded data end (top) and a square base."""
     r = min(r, w / 2, h)
@@ -106,7 +113,7 @@ def weekly_columns(weeks: list[Week]) -> Markup:
     width, height, left, bottom, top_pad = 560, 210, 34, 26, 12
     plot_w, plot_h = width - left - 8, height - bottom - top_pad
     top = _nice_max(max([w.sent for w in weeks] + [w.replies for w in weeks] + [1]))
-    ticks = sorted({0, top // 2, top}) if top >= 2 else [0, top]
+    ticks = _ticks(top)
     band = plot_w / len(weeks)
     col = min(20.0, (band - 14) / 2)
     parts = [f'<svg viewBox="0 0 {width} {height}" role="img" aria-label="Emails sent and responses per week">']

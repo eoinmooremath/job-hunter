@@ -56,7 +56,7 @@
   {{ ab_svg }}
   <p class="verdict">{{ ab_verdict }}</p>
   <h3>Numbers</h3>
-  <table class="plain">
+  <div class="table-scroll"><table class="plain">
     <thead>
       <tr><th rowspan="2">Role</th>
         {% for v in VARIANTS %}<th colspan="4" class="group">{{ v }}</th>{% endfor %}</tr>
@@ -75,7 +75,7 @@
       </tr>
     {% endfor %}
     </tbody>
-  </table>
+  </table></div>
 </section>
 
 <div class="cols" style="margin-top:6px">
