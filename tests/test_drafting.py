@@ -223,6 +223,73 @@ def test_unconfirmed_addresses_are_drafted_only_when_allowed_and_carry_a_warning
         approve(db, email["id"])
 
 
+BRIEF = """---
+contact_id: {cid}
+name: Drew Pinta
+company: Ramp
+identity: confirmed
+researched: 2026-12-14
+---
+## Who they are
+- Director of Growth Data Science at Ramp [S1]
+
+## What they have made or said in public
+- Gave a talk on experimentation at a 2026 data conference [S2]
+
+## Common ground
+- Both teach statistics to non-specialists [S2]
+
+## Communication style
+- Short, plain posts [S1]
+
+## Openers
+1. Your talk on running experiments with small samples [S2]
+2. Ramp's new procurement product [S3]
+
+## Uncertain or left out
+- Nothing personal was collected.
+
+## Sources
+[S1] https://www.linkedin.com/in/drew-pinta
+[S2] https://example.org/talks/experiments
+[S3] https://ramp.com/blog/procurement
+"""
+
+
+def test_a_passing_lead_brief_goes_to_the_model_and_its_sources_into_the_file(tmp_path):
+    pytest.importorskip("job_hunter.leads")
+    cfg, db, backend, drafter = make(tmp_path)
+    job_id = seed(db, "Ramp", [("Drew Pinta", "hiring_manager", "drew@ramp.com", "valid", False)])
+    db.set_company_domain(job_id, "ramp.com")
+    [contact] = db.contacts(job_id)
+    leads_dir = tmp_path / "leads"
+    leads_dir.mkdir()
+    (leads_dir / f"{contact['id']}-drew-pinta.md").write_text(BRIEF.format(cid=contact["id"]), encoding="utf-8")
+
+    assert create_drafts(db, cfg, drafter, log=lambda _: None).created == 1
+    [call] = backend.calls
+    assert "<lead_brief>" in call["user"] and "Your talk on running experiments" in call["user"]
+    text = Path(db.emails()[0]["file_path"]).read_text(encoding="utf-8")
+    assert "# Sources:\n#   - Company website: https://ramp.com" in text
+    assert "#   - [S3] https://ramp.com/blog/procurement" in text
+
+
+def test_a_failing_lead_brief_is_left_out_with_a_warning_but_the_website_is_still_listed(tmp_path):
+    pytest.importorskip("job_hunter.leads")
+    cfg, db, backend, drafter = make(tmp_path)
+    job_id = seed(db, "Ramp", [("Drew Pinta", "hiring_manager", "drew@ramp.com", "valid", False)])
+    db.set_company_domain(job_id, "ramp.com")
+    [contact] = db.contacts(job_id)
+    (tmp_path / "leads").mkdir()
+    (tmp_path / "leads" / f"{contact['id']}-drew-pinta.md").write_text("no front matter", encoding="utf-8")
+
+    create_drafts(db, cfg, drafter, log=lambda _: None)
+    assert "<lead_brief>" not in backend.calls[0]["user"]
+    [email] = db.emails()
+    assert "was not used" in email["warnings"]
+    assert "Company website: https://ramp.com" in Path(email["file_path"]).read_text(encoding="utf-8")
+
+
 def test_approval_takes_the_edited_file(tmp_path):
     cfg, db, _, drafter = make(tmp_path)
     seed(db, "Ramp", [("Drew Pinta", "hiring_manager", "drew@ramp.com", "valid", False)])
