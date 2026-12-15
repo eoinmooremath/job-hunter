@@ -48,7 +48,7 @@ def test_every_page_renders(demo):
 
 def test_overview_shows_counts_and_the_experiment(demo):
     page = client(demo).get("/").text
-    assert "jobs found" in page and "contacts found" in page and "emails sent" in page
+    assert "jobs found" in page.lower() and "contacts found" in page.lower() and "emails sent" in page.lower()
     assert "disclosure_late" in page and "disclosure_early" in page and "Hiring manager" in page
     assert "0 of 1 (0%)" in page  # one hiring manager sent disclosure_late, no reply yet
     assert "email_verifier" in page and "0.5" in page  # credits from api_usage
@@ -251,12 +251,12 @@ def test_newer_checklist_fields_are_shown(demo):
 
 
 def test_the_demo_renders_and_cannot_send(tmp_path):
-    from job_hunter.web.demo import RAW_CONFIG, seed_demo
+    from job_hunter.web.demo import demo_raw_config, seed_demo
 
-    app = create_app(seed_demo(tmp_path), raw_config=RAW_CONFIG, env={}, banner="Demo data")
+    app = create_app(seed_demo(tmp_path), raw_config=demo_raw_config(tmp_path), env={}, banner="Demo data")
     c = TestClient(app)
     for path in ("/", "/jobs", "/review", "/sent", "/send", *(f"/jobs/{i}" for i in range(1, 7)),
-                 *(f"/emails/{i}" for i in range(1, 12))):
+                 *(f"/emails/{i}" for i in range(1, 13))):
         response = c.get(path)
         assert response.status_code == 200, path
         assert "Demo data" in response.text

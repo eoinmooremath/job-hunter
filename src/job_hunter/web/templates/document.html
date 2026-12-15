@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}{{ doc.name }}{% endblock %}
+{% block content %}
+<p class="crumbs"><a href="/documents">Resumes &amp; letters</a> /{% if job %} <a href="/jobs/{{ job.id }}">{{ job.company }} · {{ job.title }}</a> /{% endif %}</p>
+<div class="page-head">
+  <h1>{{ doc.name }} <span class="badge plain-badge">{{ 'resume' if doc.kind == 'resume' else 'cover letter' }}</span>
+    {% if doc.kind == 'cover_letter' %}<span class="badge {{ 'st-sent' if doc.status == 'approved' else 'st-draft' }}">{{ doc.status or 'draft' }}</span>{% endif %}</h1>
+  <div class="actions" style="margin:0">
+    {% if base and base != 'model' %}<a class="button secondary" href="/documents/{{ doc.id }}/diff">Changes from {{ base_label }}</a>{% endif %}
+    <a class="button secondary" href="/documents/new?kind={{ doc.kind }}&base=doc:{{ doc.id }}">Edit as a new version</a>
+    <a class="button" href="/documents/pdf?ref=doc:{{ doc.id }}" target="_blank">PDF</a>
+  </div>
+</div>
+<p class="meta muted">Created {{ doc.created_at|local(True) }}{% if doc.based_on == 'model' %} · written by the local model{% elif base %} · made from {{ base_label }}{% endif %}
+  {% if doc.approved_at %} · approved {{ doc.approved_at|local(True) }}{% endif %}</p>
+{% if used %}<p class="meta">Attached to: {% for u in used %}<a href="/emails/{{ u.email_id }}">#{{ u.email_id }} {{ u.contact_name }} ({{ u.company }}, {{ u.status }})</a>{{ ', ' if not loop.last }}{% endfor %}</p>{% endif %}
+
+{% if doc.kind == 'cover_letter' and doc.status != 'approved' %}
+<form method="post" action="/documents/{{ doc.id }}/approve" class="card draft-form">
+  {% if warnings %}
+  <div class="warnbox"><b>Check before approving ({{ warnings|length }}):</b>
+    <ul>{% for w in warnings %}<li>{{ w }}</li>{% endfor %}</ul></div>
+  <label class="check"><input type="checkbox" name="checked" value="1" class="checked-box"> I've checked these</label>
+  {% else %}<p class="muted">No warnings. Read it once against your resume before approving.</p>{% endif %}
+  <div class="actions">
+    <button type="submit" class="primary {{ 'needs-check' if warnings }}" {{ 'disabled' if warnings }}>Approve this letter</button>
+    <span class="muted small">Only an approved letter can be attached to an email or used in an application. To change it, use "Edit as a new version".</span>
+  </div>
+</form>
+{% elif warnings %}
+<details class="evidence"><summary>Warnings it had when approved ({{ warnings|length }})</summary>
+  <ul>{% for w in warnings %}<li>{{ w }}</li>{% endfor %}</ul></details>
+{% endif %}
+
+<div class="cols wide-left">
+  <article class="card doc-preview">{{ html }}</article>
+  {% if sources or evidence %}
+  <div>
+    {% if sources %}
+    <section class="card"><h2 style="margin-top:0">Sources</h2>
+      <ul class="small">{% for s in sources %}<li><b>[{{ s.id }}]</b> {{ s.label }}: <a href="{{ s.url|safe_url }}" target="_blank" rel="noopener noreferrer">{{ s.url }}</a></li>{% endfor %}</ul>
+      <p class="hint">What the company line can be checked against. The sources are kept with the letter, not printed in it.</p>
+    </section>
+    {% endif %}
+    {% if evidence %}
+    <section class="card"><h2 style="margin-top:0">Resume lines it rests on</h2>
+      <ul class="small">{% for q in evidence %}<li><q>{{ q }}</q></li>{% endfor %}</ul>
+    </section>
+    {% endif %}
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

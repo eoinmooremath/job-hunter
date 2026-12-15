@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% block title %}Changes · {{ doc.name }}{% endblock %}
+{% block content %}
+<p class="crumbs"><a href="/documents">Resumes &amp; letters</a> / <a href="/documents/{{ doc.id }}">{{ doc.name }}</a> /</p>
+<h1>Changes in {{ doc.name }}</h1>
+<form method="get" class="filters">
+  <label>Compared with
+    <select name="against" onchange="this.form.submit()">
+      {% if not against %}<option value="">choose…</option>{% endif %}
+      {% for ref, label in options %}<option value="{{ ref }}" {{ 'selected' if ref == against }}>{{ label }}</option>{% endfor %}
+    </select>
+  </label>
+  <noscript><button>Compare</button></noscript>
+  {% if counts %}<span class="diff-counts"><span class="badge st-sent">{{ counts.added }} added</span>
+    <span class="badge st-failed">{{ counts.removed }} removed</span>
+    <span class="badge st-approved">{{ counts.changed }} changed</span></span>{% endif %}
+</form>
+{% if problem %}<div class="flash err">{{ problem }}</div>{% endif %}
+{% if lines %}
+  {% if not counts.added and not counts.removed and not counts.changed %}<p class="muted">No differences.</p>{% endif %}
+  <div class="diff" role="table" aria-label="Line by line changes">
+  {% for line in lines %}
+    <div class="dl {{ line.kind }}" role="row"><span class="mark" aria-hidden="true">{{ {'added': '+', 'removed': '−', 'changed': '~'}.get(line.kind, ' ') }}</span><span class="txt">{{ line.html|safe }}</span></div>
+  {% endfor %}
+  </div>
+  <p class="hint">Green lines were added, red lines removed; in a changed line, struck-out words were replaced by the highlighted ones.</p>
+{% elif not problem %}<p class="muted">Pick what to compare with.</p>{% endif %}
+{% endblock %}

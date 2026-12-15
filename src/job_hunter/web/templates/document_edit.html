@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}New {{ 'resume version' if kind == 'resume' else 'cover letter' }}{% endblock %}
+{% block content %}
+<p class="crumbs">{% if email %}<a href="/review#email-{{ email.id }}">Review queue</a>{% else %}<a href="/documents">Resumes &amp; letters</a>{% endif %} /</p>
+<h1>{{ 'New resume version' if kind == 'resume' else 'Cover letter' }}
+  {% if email %}<span class="muted small-h">for {{ email.contact_name }} at {{ email.company }} · {{ email.job_title }}</span>{% endif %}</h1>
+{% if problem %}<div class="flash err">{{ problem }}</div>{% endif %}
+
+
+<form method="get" action="/documents/new" class="filters">
+  <input type="hidden" name="kind" value="{{ kind }}">
+  {% if email %}<input type="hidden" name="email" value="{{ email.id }}">{% endif %}
+  <label>Start from
+    <select name="base" onchange="this.form.submit()">
+      {% if kind == 'cover_letter' %}<option value="" {{ 'selected' if not base }}>the template</option>{% endif %}
+      {% if kind == 'resume' %}{% for r in sources %}<option value="profile:{{ r.name }}" {{ 'selected' if base == 'profile:' ~ r.name }}>{{ r.name }} (config.yaml)</option>{% endfor %}{% endif %}
+      {% for d in bases %}<option value="doc:{{ d.id }}" {{ 'selected' if base == 'doc:' ~ d.id }}>{{ d.name }}{{ ' (base)' if kind == 'cover_letter' and not d.job_id }}</option>{% endfor %}
+    </select>
+  </label>
+  <noscript><button>Load</button></noscript>
+  {% if kind == 'cover_letter' and email %}
+  <button type="submit" formaction="/jobs/{{ email.job_id }}/cover-letter" formmethod="post" name="email" value="{{ email.id }}" class="secondary"
+    title="Have the local model write the letter from your resume, skills list and the company">Write with the model</button>
+  {% endif %}
+</form>
+
+<form method="post" action="/documents" id="doc-form">
+  <input type="hidden" name="kind" value="{{ kind }}">
+  <input type="hidden" name="base" value="{{ base }}">
+  {% if email %}<input type="hidden" name="email" value="{{ email.id }}">{% endif %}
+  <label class="block">Name <input type="text" name="name" value="{{ doc_name }}" required></label>
+  <div class="editor">
+    <div class="editor-pane">
+      <div class="toolbar" role="toolbar" aria-label="Formatting">
+        <button type="button" data-md="heading" title="Heading">H</button>
+        <button type="button" data-md="bold" title="Bold"><b>B</b></button>
+        <button type="button" data-md="italic" title="Italic"><i>I</i></button>
+        <button type="button" data-md="bullet" title="Bullet list">&bull; List</button>
+        <span class="muted small">Markdown</span>
+      </div>
+      <textarea name="markdown" id="md" rows="28" spellcheck="true">{{ text }}</textarea>
+    </div>
+    <div class="preview-pane">
+      <div class="toolbar"><span class="muted small">Preview</span></div>
+      <div class="doc-preview" id="md-preview" aria-live="polite"></div>
+    </div>
+  </div>
+  {% if kind == 'cover_letter' %}<p class="hint">Replace every &lt;placeholder&gt;: a letter that still has one cannot be approved for sending.</p>{% endif %}
+  {% if kind == 'resume' and email %}
+  <label class="check-plain"><input type="checkbox" name="job_specific" value="1" checked> Only for {{ email.company }} (listed with this job)</label>
+  {% endif %}
+  <div class="actions">
+    <button type="submit" class="primary">{{ 'Save and use for this email' if email else 'Save' }}</button>
+    <span class="muted small">Saving makes a new version; your original file is not changed.</span>
+  </div>
+</form>
+{% endblock %}

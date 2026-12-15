@@ -569,7 +569,7 @@ class Database:
         """True if some other email to this address has gone out already."""
         row = self.conn.execute(
             "SELECT 1 FROM emails WHERE lower(to_email) = lower(?) AND id != ? "
-            "AND (status IN ('sent', 'sending') OR sent_at IS NOT NULL) LIMIT 1", (address, other_than)
+            "AND (status IN ('sent', 'sending', 'in_drafts') OR sent_at IS NOT NULL) LIMIT 1", (address, other_than)
         ).fetchone()
         return row is not None
 
@@ -623,6 +623,59 @@ class Database:
         else:
             self.mark_send_failed(email_id, "not sent: an interrupted run, checked by hand")
         return True
+
+    # ---- Gmail drafts and follow-ups ------------------------------------------------
+
+    def mark_in_drafts(self, email_id: int, message_id: str) -> bool:
+        """An approved email was saved to Gmail Drafts for the person to send from Gmail themselves.
+
+        It leaves the send queue ('in_drafts'), so no send run will also send it.
+        """
+        cur = self.conn.execute(
+            "UPDATE emails SET status = 'in_drafts', message_id = ? WHERE id = ? AND status = 'approved' "
+            "AND sent_at IS NULL", (message_id, email_id),
+        )
+        self.conn.commit()
+        if cur.rowcount:
+            self.add_event(email_id, "gmail_draft", "saved to Gmail Drafts; send it from Gmail")
+        return cur.rowcount == 1
+
+    def drafts_back_to_queue(self, email_id: int) -> bool:
+        """Take an email out of Gmail-drafts tracking and back to approved (the Gmail draft itself stays)."""
+        cur = self.conn.execute(
+            "UPDATE emails SET status = 'approved', message_id = '' WHERE id = ? AND status = 'in_drafts'", (email_id,)
+        )
+        self.conn.commit()
+        if cur.rowcount:
+            self.add_event(email_id, "note", "taken out of Gmail drafts tracking; back in the send queue")
+        return cur.rowcount == 1
+
+    def emails_in_drafts(self) -> list[sqlite3.Row]:
+        return self.conn.execute(
+            "SELECT e.*, c.name AS contact_name, c.role AS contact_role, j.company, j.title AS job_title "
+            "FROM emails e JOIN contacts c ON c.id = e.contact_id JOIN jobs j ON j.id = e.job_id "
+            "WHERE e.status = 'in_drafts' ORDER BY e.decided_at, e.id"
+        ).fetchall()
+
+    def mark_sent_from_gmail(self, email_id: int, message_id: str, sent_at: str) -> bool:
+        """Record that an email saved to Gmail Drafts was sent from Gmail (found in Sent Mail)."""
+        row = self.conn.execute("SELECT status FROM emails WHERE id = ?", (email_id,)).fetchone()
+        if row is None or row["status"] != "in_drafts":
+            return False
+        self.mark_sent(email_id, message_id, sent_at)
+        return True
+
+    def followups_due(self, sent_before_utc: str) -> list[sqlite3.Row]:
+        """Sent emails with no answer and no outcome, sent before the cutoff, not yet followed up."""
+        return self.conn.execute(
+            "SELECT e.*, c.name AS contact_name, c.role AS contact_role, c.do_not_contact, "
+            "j.company, j.title AS job_title FROM emails e JOIN contacts c ON c.id = e.contact_id "
+            "JOIN jobs j ON j.id = e.job_id "
+            "WHERE e.status = 'sent' AND e.outcome = '' AND e.sent_at <= ? AND c.do_not_contact = 0 "
+            "AND NOT EXISTS (SELECT 1 FROM email_events v WHERE v.email_id = e.id "
+            "AND v.kind IN ('reply', 'bounce', 'followed_up')) "
+            "ORDER BY e.sent_at, e.id", (sent_before_utc,)
+        ).fetchall()
 
     def retry_failed(self, email_id: int) -> bool:
         """Put a failed email back in the approved queue. Returns False if it was not failed."""

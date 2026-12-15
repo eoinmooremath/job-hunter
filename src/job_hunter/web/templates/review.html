@@ -5,6 +5,8 @@
 <p class="hint">Edits are saved to the draft file and the database together. Approving sends nothing: approved
   emails go out only when a send run happens, inside the sending window ({{ settings.send_hours.describe() }}),
   and only if sending is turned on.</p>
+<p class="kbd-help"><kbd>j</kbd>/<kbd>k</kbd> next / previous draft · <kbd>e</kbd> edit body · <kbd>s</kbd> save ·
+  <kbd>a</kbd> approve · <kbd>Esc</kbd> leave the text box</p>
 
 {% for c in cards %}
 {% set e = c.row %}
@@ -40,6 +42,38 @@
     <input type="hidden" name="file_hash" value="{{ c.fingerprint }}">
     <label class="block">Subject <input type="text" name="subject" value="{{ c.subject }}" required></label>
     <label class="block">Body <textarea name="body" rows="{{ [c.body.count('\n') + 3, 12]|max }}" required>{{ c.body }}</textarea></label>
+    <input type="hidden" name="attachments_form" value="1">
+    <div class="attachments">
+      <div class="att-row">
+        <label>Resume
+          <select name="attach_resume" data-att="resume">
+            <option value="">No resume</option>
+            {% for ref, label in resume_options %}<option value="{{ ref }}" {{ 'selected' if ref == c.attach.resume }}>{{ label }}{{ '  · suggested' if ref == c.attach.suggested }}</option>{% endfor %}
+          </select>
+        </label>
+        <span class="att-links" data-for="resume" data-email="{{ e.id }}">
+          <a data-link="pdf" href="/documents/pdf?ref={{ c.attach.resume|urlencode }}" target="_blank">Preview PDF</a>
+          <a data-link="edit" href="/documents/new?kind=resume&base={{ c.attach.resume|urlencode }}&email={{ e.id }}">Edit as a new version</a>
+          <a data-link="diff" href="/documents/{{ c.attach.resume[4:] if c.attach.resume.startswith('doc:') else '' }}/diff">Changes from base</a>
+        </span>
+      </div>
+      <div class="att-row">
+        <label>Cover letter
+          <select name="attach_cover" data-att="cover_letter">
+            <option value="">None</option>
+            {% for d in cover_options %}<option value="doc:{{ d.id }}" {{ 'selected' if 'doc:' ~ d.id == c.attach.cover }}>{{ d.name }}{{ '  · this job' if d.job_id == e.job_id else ('  · base' if not d.job_id else '') }}</option>{% endfor %}
+          </select>
+        </label>
+        <span class="att-links" data-for="cover_letter" data-email="{{ e.id }}">
+          <a data-link="pdf" href="/documents/pdf?ref={{ c.attach.cover|urlencode }}" target="_blank">Preview PDF</a>
+          <a data-link="edit" href="/documents/new?kind=cover_letter&base={{ c.attach.cover|urlencode }}&email={{ e.id }}">Edit as a new version</a>
+          <a data-link="diff" href="/documents/{{ c.attach.cover[4:] if c.attach.cover.startswith('doc:') else '' }}/diff">Changes from base</a>
+        </span>
+        <a class="button small-btn" href="/documents/new?kind=cover_letter&email={{ e.id }}">Write one</a>
+      </div>
+      <p class="hint small">The suggested resume is the one this email was written from. PDFs are made when you
+        approve, so what you approve is what is attached.</p>
+    </div>
     {% if c.warnings %}
     <label class="check"><input type="checkbox" name="checked" value="1" class="checked-box"> I've checked these warnings</label>
     {% endif %}

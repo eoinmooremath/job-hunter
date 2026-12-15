@@ -327,7 +327,9 @@ def _blocked_reason(db: Database, row: Mapping) -> str:
         return "the address is suppressed (do-not-contact, an earlier bounce, or declined)"
     if db.address_already_sent(row["to_email"], other_than=row["id"]):
         return "this address has already been sent an email"
-    return ""
+    from . import documents  # attachments approved with the email must be there to send it
+
+    return documents.unprepared(db, row["id"])
 
 
 def send_due(db: Database, settings: SendingSettings, mailer_factory: MailerFactory | None = None,
@@ -405,6 +407,9 @@ def send_due(db: Database, settings: SendingSettings, mailer_factory: MailerFact
                     report.blocked.append(item)
                     continue
                 message = build_message(fresh, settings)
+                from . import documents
+
+                documents.attach(db, message, row["id"])
                 try:
                     mailer.send(message)
                 except Exception as exc:  # noqa: BLE001 - every failure is recorded, none retried

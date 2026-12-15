@@ -1,7 +1,8 @@
 {% extends "base.html" %}
+{% import "_icons.html" as ic %}
 {% block title %}Email {{ row.id }}{% endblock %}
 {% block content %}
-<p class="crumbs"><a href="/sent">Sent log</a> /</p>
+<p class="crumbs">{% if row.status == 'draft' %}<a href="/review">Review queue</a>{% elif row.status in ('approved', 'in_drafts') %}<a href="/send">Sending</a>{% else %}<a href="/sent">Sent log</a>{% endif %} /</p>
 <h1>Email #{{ row.id }} <span class="badge st-{{ row.status }}">{{ row.status }}</span>
   {% if row.outcome %}<span class="badge oc-{{ row.outcome }}">{{ OUTCOME_LABELS.get(row.outcome, row.outcome) }}</span>{% endif %}</h1>
 <p class="meta">
@@ -15,6 +16,43 @@
   {% elif row.status == 'approved' %}Approved; sends {{ ('from ' ~ row.scheduled_at|local(True)) if row.scheduled_at else 'at the next send run' }}
   {% endif %}
 </p>
+{% if row.status in ('failed', 'approved') %}
+<div class="actions">
+{% if row.status == 'failed' %}
+  <form method="post" action="/emails/{{ row.id }}/retry" class="inline"><button class="primary">Retry at next send run</button></form>
+  <form method="post" action="/emails/{{ row.id }}/reject" class="inline confirm" data-confirm="Give up on this email?">
+    <input type="hidden" name="back" value="email"><button class="danger">Reject</button></form>
+{% elif row.status == 'approved' %}
+  <form method="post" action="/emails/{{ row.id }}/schedule" class="inline">
+    <input type="hidden" name="back" value="email">
+    <input type="datetime-local" name="schedule_at" value="{{ suggested }}" aria-label="Send from (local time)">
+    <button class="secondary">Reschedule</button>
+  </form>
+  {% if use_gmail %}
+  <form method="post" action="/emails/{{ row.id }}/gmail-draft" class="inline">
+    <input type="hidden" name="back" value="email">
+    <button class="secondary" title="Put it in Gmail Drafts and send it from Gmail yourself">{{ ic.icon('mail') }} Save to Gmail Drafts</button>
+  </form>
+  {% endif %}
+{% endif %}
+</div>
+{% endif %}
+{% if use_gmail %}
+<div class="actions">
+  {% if row.message_id and row.status == 'sent' %}<a class="button" href="{{ gmail_thread(row.message_id) }}" target="_blank" rel="noopener noreferrer">{{ ic.icon('mail') }} Open thread in Gmail</a>{% endif %}
+  <a class="button" href="{{ gmail_person(row.to_email) }}" target="_blank" rel="noopener noreferrer">{{ ic.icon('external') }} All mail with {{ row.contact_name.split()[0] if row.contact_name else 'them' }}</a>
+</div>
+{% endif %}
+{% if row.status == 'in_drafts' %}
+<div class="flash ok">Saved to Gmail Drafts. Open it in Gmail, read it once more and press Send there;
+  "Sync with Gmail" then records it as sent. No send run will send it.
+  <div class="actions">
+    <a class="button" href="{{ gmail_drafts_url }}" target="_blank" rel="noopener noreferrer">{{ ic.icon('mail') }} Open Gmail Drafts</a>
+    <form method="post" action="/gmail/sync" class="inline"><input type="hidden" name="back" value="/sent"><button class="secondary">Sync with Gmail</button></form>
+    <form method="post" action="/emails/{{ row.id }}/drafts-back" class="inline confirm" data-confirm="Put it back in the send queue? Delete the Gmail draft yourself, or it may go out twice."><button class="secondary">Back to send queue</button></form>
+  </div>
+</div>
+{% endif %}
 {% if row.status == 'sending' %}
 <div class="flash err">A send run handed this email to the mail server but stopped before recording the result.
   It is never resent by itself. Look in your Sent folder, then say what happened:
@@ -26,6 +64,15 @@
 {% endif %}
 {% if row.send_error %}<div class="flash err">Send failed: {{ row.send_error }}. It will not be tried again until you retry it.</div>{% endif %}
 
+{% if attachments %}
+<div class="attach-list">
+  {% for kind in ('resume', 'cover_letter') if kind in attachments and attachments[kind].ref != 'none' %}{% set a = attachments[kind] %}
+  <a class="attach-chip" {% if a.file_path %}href="/emails/{{ row.id }}/attachments/{{ kind }}.pdf" target="_blank"{% else %}href="/documents/pdf?ref={{ a.ref|urlencode }}" target="_blank"{% endif %}>
+    <span class="pdf">PDF</span><span><b>{{ a.filename or a.label }}</b><span class="muted small">{{ a.label if a.filename else 'chosen; made at approval' }}</span></span></a>
+  {% if a.ref.startswith('doc:') %}<a class="small" href="/documents/{{ a.ref[4:] }}/diff">changes from base</a>{% endif %}
+  {% endfor %}
+</div>
+{% endif %}
 <div class="cols wide-left">
   <div>
     <h2>Message</h2>
@@ -43,19 +90,6 @@
       <ul>{% for ev in evidence %}<li>{{ ev.need }} &larr; <q>{{ ev.resume_quote }}</q></li>{% endfor %}</ul></details>
     {% endif %}
 
-    <div class="actions">
-    {% if row.status == 'failed' %}
-      <form method="post" action="/emails/{{ row.id }}/retry" class="inline"><button class="primary">Retry at next send run</button></form>
-      <form method="post" action="/emails/{{ row.id }}/reject" class="inline confirm" data-confirm="Give up on this email?">
-        <input type="hidden" name="back" value="email"><button class="danger">Reject</button></form>
-    {% elif row.status == 'approved' %}
-      <form method="post" action="/emails/{{ row.id }}/schedule" class="inline">
-        <input type="hidden" name="back" value="email">
-        <input type="datetime-local" name="schedule_at" value="{{ suggested }}" aria-label="Send from (local time)">
-        <button class="secondary">Reschedule</button>
-      </form>
-    {% endif %}
-    </div>
   </div>
 
   <div>

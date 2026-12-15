@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}Resumes &amp; letters{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Resumes &amp; cover letters</h1>
+  <div class="actions" style="margin:0">
+    <a class="button secondary" href="/documents/new?kind=cover_letter">New base cover letter</a>
+  </div>
+</div>
+<p class="hint">The resumes in config.yaml are your bases and are never changed here. Editing one makes a new
+  version stored by the dashboard; each email can attach one resume and one cover letter, chosen in the review queue.
+  "Changes" shows what a version changed from the one it was made from.</p>
+
+<h2>Resumes in config.yaml</h2>
+<table class="plain">
+  <thead><tr><th>Name</th><th>File</th><th>Attached as</th><th></th></tr></thead>
+  <tbody>
+  {% for r in sources %}
+    <tr>
+      <td><b>{{ r.name }}</b>{% if r.title %}<div class="muted small">{{ r.title }}</div>{% endif %}</td>
+      <td><code>{{ r.path }}</code>{% if not r.path.is_file() %} <span class="badge st-failed">missing</span>{% endif %}</td>
+      <td>{% if r.pdf %}your PDF <code>{{ r.pdf.name }}</code>{% else %}<span class="muted">PDF made from the Markdown</span>{% endif %}</td>
+      <td class="nowrap">
+        <a class="button small-btn" href="/documents/pdf?ref={{ ('profile:' ~ r.name)|urlencode }}" target="_blank">PDF</a>
+        <a class="button small-btn" href="/documents/new?kind=resume&base={{ ('profile:' ~ r.name)|urlencode }}">New version</a>
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+<h2>Resume versions</h2>
+{% if resumes %}
+<table class="plain">
+  <thead><tr><th>Name</th><th>Made from</th><th>For</th><th class="num">Emails</th><th>Created</th><th></th></tr></thead>
+  <tbody>
+  {% for d in resumes %}
+    <tr>
+      <td><a href="/documents/{{ d.id }}">{{ d.name }}</a></td>
+      <td class="muted">{{ d.based_on.replace('profile:', '').replace('doc:', 'version #') or '–' }}</td>
+      <td>{{ d.company or 'any job' }}</td>
+      <td class="num">{{ d.used or '' }}</td>
+      <td class="nowrap muted">{{ d.created_at|local }}</td>
+      <td class="nowrap"><a class="button small-btn" href="/documents/{{ d.id }}/diff">Changes</a>
+        <a class="button small-btn" href="/documents/pdf?ref=doc:{{ d.id }}" target="_blank">PDF</a></td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}<p class="muted">None yet. Use "New version" on a resume above, or "Edit as a new version" on a draft.</p>{% endif %}
+
+<h2>Cover letters</h2>
+{% if covers %}
+<table class="plain">
+  <thead><tr><th>Name</th><th>Made from</th><th>For</th><th class="num">Emails</th><th>Created</th><th></th></tr></thead>
+  <tbody>
+  {% for d in covers %}
+    <tr>
+      <td><a href="/documents/{{ d.id }}">{{ d.name }}</a>{% if not d.job_id %} <span class="badge plain-badge">base</span>{% endif %}</td>
+      <td class="muted">{{ d.based_on.replace('doc:', 'version #') or 'template' }}</td>
+      <td>{{ (d.company ~ ' · ' ~ d.job_title) if d.company else 'any job' }}</td>
+      <td class="num">{{ d.used or '' }}</td>
+      <td class="nowrap muted">{{ d.created_at|local }}</td>
+      <td class="nowrap">{% if d.based_on %}<a class="button small-btn" href="/documents/{{ d.id }}/diff">Changes</a>{% endif %}
+        <a class="button small-btn" href="/documents/pdf?ref=doc:{{ d.id }}" target="_blank">PDF</a></td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}<p class="muted">None yet. Write a base cover letter once, then make a version of it for each job from the review queue.</p>{% endif %}
+{% endblock %}
