@@ -73,6 +73,15 @@
       <pre>{{ body }}</pre>
     </div>
     {% if row.status == 'draft' %}<p><a href="/review#email-{{ row.id }}">Edit and decide in the review queue &rarr;</a></p>{% endif %}
+    {% if attachments %}
+    <div class="attach-list">
+      {% for kind, a in attachments.items() if a.ref != 'none' %}
+      <a class="attach-chip" {% if a.file_path %}href="/emails/{{ row.id }}/attachments/{{ kind }}.pdf" target="_blank"{% else %}href="/documents/pdf?ref={{ a.ref|urlencode }}" target="_blank"{% endif %}>
+        <span class="pdf">PDF</span><span><b>{{ a.filename or a.label }}</b><span class="muted small">{{ a.label if a.filename else 'chosen; made at approval' }}</span></span></a>
+      {% if a.ref.startswith('doc:') %}<a class="small" href="/documents/{{ a.ref[4:] }}/diff">changes from base</a>{% endif %}
+      {% endfor %}
+    </div>
+    {% endif %}
     {% if warnings %}
     <div class="warnbox"><b>Warnings at drafting:</b><ul>{% for w in warnings %}<li>{{ w }}</li>{% endfor %}</ul></div>
     {% endif %}

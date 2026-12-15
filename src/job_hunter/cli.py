@@ -309,11 +309,11 @@ def cmd_serve(args, config: Config | None, db: Database | None) -> int:
             print(f"Port {args.port} is already in use (another dashboard?). Try --port {args.port + 1}.")
             return 1
     if args.demo:
-        from .web.demo import RAW_CONFIG, NotConnected, seed_demo
+        from .web.demo import NotConnected, demo_raw_config, seed_demo
 
         folder = Path(tempfile.mkdtemp(prefix="job-hunter-demo-"))
         # Sending off and no mail server: the demo cannot send, whatever config.yaml and .env say.
-        app = create_app(seed_demo(folder), raw_config=RAW_CONFIG, env={}, banner="Demo data",
+        app = create_app(seed_demo(folder), raw_config=demo_raw_config(folder), env={}, banner="Demo data",
                          imap_factory=NotConnected, gmail_links=True)
         print(f"Demo data (made-up people at example.com) in {folder}. Nothing can be sent.")
     else:

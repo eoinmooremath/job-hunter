@@ -251,9 +251,9 @@ def test_newer_checklist_fields_are_shown(demo):
 
 
 def test_the_demo_renders_and_cannot_send(tmp_path):
-    from job_hunter.web.demo import RAW_CONFIG, seed_demo
+    from job_hunter.web.demo import demo_raw_config, seed_demo
 
-    app = create_app(seed_demo(tmp_path), raw_config=RAW_CONFIG, env={}, banner="Demo data")
+    app = create_app(seed_demo(tmp_path), raw_config=demo_raw_config(tmp_path), env={}, banner="Demo data")
     c = TestClient(app)
     for path in ("/", "/jobs", "/review", "/sent", "/send", *(f"/jobs/{i}" for i in range(1, 7)),
                  *(f"/emails/{i}" for i in range(1, 13))):

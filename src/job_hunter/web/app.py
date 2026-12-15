@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import csv
 import hashlib
+import json
 import imaplib
 import io
 from typing import Callable, ContextManager, Iterator, Mapping
@@ -20,8 +21,9 @@ from fastapi import Depends, FastAPI, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from markupsafe import Markup
 
-from .. import drafting, gmail
+from .. import documents, drafting, gmail
 from ..db import OUTCOMES, Database
 from ..sending import (
     MailerFactory, MailServer, SendingSettings, check_replies, imap_login, load_raw_config, local_now, next_send_slot, send_due,
@@ -127,7 +129,7 @@ def create_app(db_path: str | Path, config_path: str | Path = "config.yaml", raw
                mailer_factory: MailerFactory | None = None, env: Mapping[str, str] | None = None,
                clock: Callable[[], datetime] | None = None, banner: str = "",
                imap_factory: Callable[[], ContextManager[imaplib.IMAP4]] | None = None,
-               gmail_links: bool | None = None) -> FastAPI:
+               gmail_links: bool | None = None, writer_factory: Callable[[], tuple] | None = None) -> FastAPI:
     """Build the dashboard.
 
     `raw_config` (tests) replaces reading `config_path`; otherwise config.yaml is read again on
@@ -136,6 +138,8 @@ def create_app(db_path: str | Path, config_path: str | Path = "config.yaml", raw
     `mailer_factory` (tests) replaces the SMTP connection built from `env` (default: os.environ).
     `imap_factory` (tests, demo) replaces the IMAP connection to Gmail built from `env`.
     `gmail_links` forces the Gmail buttons on or off; by default they show when the account is Gmail.
+    `writer_factory` (tests) returns (backend, model) for model-written cover letters, in place of
+    the `llm` settings in config.yaml.
     """
     app = FastAPI(title="job-hunter", docs_url=None, redoc_url=None, openapi_url=None)
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
@@ -146,6 +150,7 @@ def create_app(db_path: str | Path, config_path: str | Path = "config.yaml", raw
                                  OUTCOME_LABELS=OUTCOME_LABELS, OUTCOMES=OUTCOMES, ROLES=ROLES, VARIANTS=VARIANTS,
                                  banner=banner, asset_version=asset_version())
     now = clock or local_now
+    attachments_dir = Path(db_path).parent / "attachments"
 
     def get_db() -> Iterator[Database]:
         db = Database(db_path)
@@ -187,6 +192,34 @@ def create_app(db_path: str | Path, config_path: str | Path = "config.yaml", raw
 
     def followups(db: Database) -> list:
         return db.followups_due(to_utc_iso(now() - timedelta(days=follow_up_days())))
+
+    def cover_writer():
+        """The model-written cover letter step, when that module is installed (it may not be yet)."""
+        try:
+            from .. import cover_letters
+        except ImportError:
+            return None
+        return getattr(cover_letters, "write_cover_letter", None)
+
+    def resume_options(db: Database) -> list[tuple[str, str]]:
+        """(ref, label) for every resume: those in config.yaml first, then versions made here."""
+        options = [(f"profile:{r.name}", f"{r.name} (config.yaml{', own PDF' if r.pdf else ''})")
+                   for r in documents.resume_sources(raw())]
+        options += [(f"doc:{d['id']}", d["name"] + (f" · {d['company']}" if d["company"] else ""))
+                    for d in documents.listing(db, "resume")]
+        return options
+
+    def attachment_view(db: Database, row) -> dict:
+        """What a draft card shows: the suggested resume, and the current choices (the suggestion
+        until the person picks something else)."""
+        chosen = documents.choices(db, row["id"])
+        profiles = {r.name for r in documents.resume_sources(raw())}
+        suggested = f"profile:{row['resume']}" if row["resume"] in profiles else (
+            f"profile:{next(iter(profiles))}" if profiles else "")
+        resume = chosen["resume"]["ref"] if "resume" in chosen else suggested
+        resume = "" if resume == documents.NONE else resume
+        cover = chosen["cover_letter"]["ref"] if "cover_letter" in chosen else ""
+        return {"suggested": suggested, "resume": resume, "cover": cover, "chosen": chosen}
 
     def render(request: Request, db: Database, name: str, **context) -> HTMLResponse:
         account = gmail_account()
@@ -297,15 +330,17 @@ def create_app(db_path: str | Path, config_path: str | Path = "config.yaml", raw
             subject, body, problem = draft_text(row)
             contact = db.conn.execute("SELECT * FROM contacts WHERE id = ?", (row["contact_id"],)).fetchone()
             cards.append({"row": row, "subject": subject, "body": body, "problem": problem, "contact": contact,
-                          "fingerprint": file_fingerprint(row),
+                          "fingerprint": file_fingerprint(row), "attach": attachment_view(db, row),
                           "warnings": read_json_list(row["warnings"]), "evidence": read_json_list(row["evidence"])})
         current = settings()
-        return render(request, db, "review.html", cards=cards, waiting=db.approved_unsent(),
+        return render(request, db, "review.html", cards=cards, resume_options=resume_options(db),
+                      cover_options=documents.listing(db, "cover_letter"), waiting=db.approved_unsent(),
                       suggested=picker_value(next_send_slot(current.send_hours, now())), settings=current)
 
     @app.post("/emails/{email_id}/decide")
     def decide(email_id: int, action: str = Form(...), subject: str = Form(""), body: str = Form(""),
                checked: str = Form(""), schedule_at: str = Form(""), file_hash: str = Form(""),
+               attachments_form: str = Form(""), attach_resume: str = Form(""), attach_cover: str = Form(""),
                db: Database = Depends(get_db)):
         row = email_or_404(db, email_id)
         anchor = f"email-{email_id}"
@@ -325,8 +360,21 @@ def create_app(db_path: str | Path, config_path: str | Path = "config.yaml", raw
             save_draft(db, row, subject, body, expected=file_hash)
         except ValueError as exc:
             return redirect("/review", err=f"Not saved: {exc}", anchor=anchor)
+        if attachments_form:  # the card had the attachment pickers; absent on older forms
+            try:
+                documents.choose(db, raw(), email_id, "resume", attach_resume)
+                documents.choose(db, raw(), email_id, "cover_letter", attach_cover)
+            except ValueError as exc:
+                return redirect("/review", err=f"Attachments not saved: {exc}", anchor=anchor)
         if action == "save":
             return redirect("/review", msg=f"Saved draft {email_id} (file and database).", anchor=anchor)
+        if read_json_list(row["warnings"]) and not checked:
+            return redirect("/review", err=f"Draft {email_id} has warnings: tick \"I've checked these\" to approve "
+                                           "it. Your edits were saved.", anchor=anchor)
+        problems = documents.finalize(db, raw(), email_id, settings().from_name, attachments_dir)
+        if problems:
+            return redirect("/review", err="Not approved, the attachments are not ready: " + "; ".join(problems),
+                            anchor=anchor)
         try:
             drafting.approve(db, email_id, checked=bool(checked))
         except drafting.NeedsCheck:
@@ -423,6 +471,7 @@ def create_app(db_path: str | Path, config_path: str | Path = "config.yaml", raw
         timeline = sorted(timeline + events, key=lambda e: e["at"] or "")
         subject, body, problem = draft_text(row) if row["status"] == "draft" else (row["subject"], row["body"], "")
         return render(request, db, "email.html", row=row, timeline=timeline, subject=subject, body=body,
+                      attachments=documents.choices(db, email_id),
                       problem=problem, warnings=read_json_list(row["warnings"]),
                       evidence=read_json_list(row["evidence"]),
                       suggested=picker_value(next_send_slot(settings().send_hours, now())))
@@ -526,6 +575,153 @@ def create_app(db_path: str | Path, config_path: str | Path = "config.yaml", raw
                                                   e["status"], e["outcome"], e["message_id"])])
         return Response(out.getvalue(), media_type="text/csv",
                         headers={"Content-Disposition": 'attachment; filename="job-hunter-sent.csv"'})
+
+    # ---- documents: resumes and cover letters ---------------------------------------------
+
+    def pdf_response(data: bytes, filename: str) -> Response:
+        safe = "".join(ch for ch in filename if ch.isalnum() or ch in " ._-") or "document.pdf"
+        return Response(data, media_type="application/pdf",
+                        headers={"Content-Disposition": f'inline; filename="{safe}"'})
+
+    @app.get("/documents", response_class=HTMLResponse)
+    def documents_page(request: Request, db: Database = Depends(get_db)):
+        return render(request, db, "documents.html", sources=documents.resume_sources(raw()),
+                      resumes=documents.listing(db, "resume"), covers=documents.listing(db, "cover_letter"))
+
+    @app.get("/documents/new", response_class=HTMLResponse)
+    def document_new(request: Request, kind: str = "resume", base: str = "", email: int | None = None,
+                     start: str = "", db: Database = Depends(get_db)):
+        if kind not in documents.KINDS:
+            raise HTTPException(404, "Unknown kind of document")
+        row = db.email(email) if email else None
+        text, name, problem = "", "", ""
+        if base:
+            try:
+                base_name, text = documents.source_text(db, raw(), base)
+                name = documents.version_name(db, base_name + (f" {row['company']}" if row and kind == "resume" else ""))
+            except ValueError as exc:
+                problem = str(exc)
+        elif kind == "cover_letter":
+            sender = (raw().get("sender") if isinstance(raw().get("sender"), Mapping) else {}) or {}
+            text = documents.cover_letter_template(sender, row["contact_name"] if row else "",
+                                                   row["company"] if row else "<Company>",
+                                                   row["job_title"] if row else "<Role>", now().date())
+            name = f"Cover letter · {row['company']}" if row else "Cover letter (base)"
+        if not name:
+            name = documents.version_name(db, "Resume")
+        return render(request, db, "document_edit.html", kind=kind, base=base, email=row, text=text, doc_name=name,
+                      problem=problem, bases=documents.listing(db, kind), sources=documents.resume_sources(raw()),
+                      start=start, can_draft=cover_writer() is not None)
+
+    @app.post("/documents")
+    def document_create(kind: str = Form(...), name: str = Form(""), markdown: str = Form(""), base: str = Form(""),
+                        email: str = Form(""), job_specific: str = Form(""), db: Database = Depends(get_db)):
+        row = db.email(int(email)) if email.isdigit() else None
+        job_id = row["job_id"] if row and (kind == "cover_letter" or job_specific) else None
+        try:
+            doc_id = documents.create(db, kind, name, markdown, based_on=base, job_id=job_id)
+        except ValueError as exc:
+            return redirect("/documents", err=str(exc))
+        if row is not None and row["status"] == "draft":
+            documents.choose(db, raw(), row["id"], kind, f"doc:{doc_id}")
+            return redirect("/review", msg=f"Saved \"{name}\" and chose it for draft {row['id']}.",
+                            anchor=f"email-{row['id']}")
+        return redirect(f"/documents/{doc_id}", msg="Saved.")
+
+    def writer() -> tuple:
+        if writer_factory is not None:
+            return writer_factory()
+        from ..config import Config
+        from ..llm import build_backend
+
+        config = Config.model_validate(raw())
+        return build_backend(config.llm), (config.llm.draft_model or config.llm.parse_model)
+
+    @app.post("/documents/draft-cover", response_class=HTMLResponse)
+    def draft_cover(request: Request, email: int = Form(...), db: Database = Depends(get_db)):
+        from ..config import SenderSettings
+        from ..llm import LLMError
+
+        write = cover_writer()
+        row = email_or_404(db, email)
+        source = documents.resume_named(raw(), row["resume"]) or documents.resume_sources(raw())[0]
+        stored = db.analysis_row(row["job_id"])
+        try:
+            analysis = json.loads(stored["analysis_json"]) if stored else {}
+        except ValueError:
+            analysis = {}
+        sender_raw = raw().get("sender") if isinstance(raw().get("sender"), Mapping) else {}
+        problem, letter = "", None
+        if write is None:
+            problem = "The cover letter writer is not installed."
+        elif not source.read():
+            problem = f"The resume file {source.path} is missing or empty."
+        else:
+            try:
+                backend, model = writer()
+                letter = write(backend, model, db.job(row["job_id"]), analysis if isinstance(analysis, dict) else {},
+                               source.read(), SenderSettings.model_validate(sender_raw or {}),
+                               contact_name=row["contact_name"], self_title=source.title, today=now().date())
+            except LLMError as exc:
+                problem = f"The model could not write it: {exc}"
+            except Exception as exc:  # noqa: BLE001 - a bad config or a dead model server is shown, not raised
+                problem = f"Could not draft with the model: {type(exc).__name__}: {exc}"
+        return render(request, db, "document_edit.html", kind="cover_letter", base="", email=row,
+                      text=letter.markdown if letter else "", doc_name=f"Cover letter · {row['company']}",
+                      problem=problem, warnings=letter.warnings if letter else [],
+                      bases=documents.listing(db, "cover_letter"), sources=documents.resume_sources(raw()),
+                      start="model", can_draft=True)
+
+    @app.post("/documents/preview", response_class=HTMLResponse)
+    def document_preview(markdown: str = Form("")):
+        return HTMLResponse(documents.to_html(markdown))
+
+    @app.get("/documents/pdf")
+    def document_pdf(ref: str, db: Database = Depends(get_db)):
+        try:
+            data, name = documents.pdf_for(db, raw(), ref)
+        except ValueError as exc:
+            raise HTTPException(404, str(exc)) from None
+        return pdf_response(data, f"{name}.pdf")
+
+    @app.get("/documents/{doc_id}", response_class=HTMLResponse)
+    def document_view(request: Request, doc_id: int, db: Database = Depends(get_db)):
+        doc = documents.get(db, doc_id)
+        if doc is None:
+            raise HTTPException(404, f"No document {doc_id}")
+        used = db.conn.execute(
+            "SELECT a.email_id, e.status, c.name AS contact_name, j.company FROM email_attachments a "
+            "JOIN emails e ON e.id = a.email_id JOIN contacts c ON c.id = e.contact_id JOIN jobs j ON j.id = e.job_id "
+            "WHERE a.ref = ? ORDER BY a.email_id", (f"doc:{doc_id}",)).fetchall()
+        return render(request, db, "document.html", doc=doc, html=Markup(documents.to_html(doc["markdown"])),
+                      base=documents.base_of(db, raw(), doc_id), used=used,
+                      base_label=documents.label_for(db, raw(), documents.base_of(db, raw(), doc_id)))
+
+    @app.get("/documents/{doc_id}/diff", response_class=HTMLResponse)
+    def document_diff(request: Request, doc_id: int, against: str = "", db: Database = Depends(get_db)):
+        doc = documents.get(db, doc_id)
+        if doc is None:
+            raise HTTPException(404, f"No document {doc_id}")
+        against = against or documents.base_of(db, raw(), doc_id)
+        lines, counts, problem = [], {}, ""
+        if against:
+            try:
+                _, old = documents.source_text(db, raw(), against)
+                lines, counts = documents.diff(old, doc["markdown"])
+            except ValueError as exc:
+                problem = str(exc)
+        options = [(f"profile:{r.name}", f"{r.name} (config.yaml)") for r in documents.resume_sources(raw())] \
+            if doc["kind"] == "resume" else []
+        options += [(f"doc:{d['id']}", d["name"]) for d in documents.listing(db, doc["kind"]) if d["id"] != doc_id]
+        return render(request, db, "diff.html", doc=doc, against=against, lines=lines, counts=counts,
+                      problem=problem, options=options, against_label=documents.label_for(db, raw(), against))
+
+    @app.get("/emails/{email_id}/attachments/{kind}.pdf")
+    def email_attachment(email_id: int, kind: str, db: Database = Depends(get_db)):
+        row = documents.choices(db, email_id).get(kind)
+        if row is None or not row["file_path"] or not Path(row["file_path"]).is_file():
+            raise HTTPException(404, "No prepared attachment")
+        return pdf_response(Path(row["file_path"]).read_bytes(), row["filename"])
 
     # ---- follow-ups ---------------------------------------------------------------------
 

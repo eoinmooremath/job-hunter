@@ -123,3 +123,65 @@ document.querySelectorAll("main table.plain").forEach(function (table) {
   table.parentNode.insertBefore(box, table);
   box.appendChild(table);
 });
+
+// Markdown editor: a small toolbar and a live preview rendered by the server (same code as the PDF).
+(function () {
+  var md = document.getElementById("md");
+  var preview = document.getElementById("md-preview");
+  if (!md || !preview) return;
+  var timer = null;
+  function refresh() {
+    var body = new URLSearchParams();
+    body.set("markdown", md.value);
+    fetch("/documents/preview", { method: "POST", body: body })
+      .then(function (r) { return r.text(); })
+      .then(function (html) { preview.innerHTML = html; });  // escaped Markdown rendered by the server
+  }
+  md.addEventListener("input", function () { clearTimeout(timer); timer = setTimeout(refresh, 250); });
+  refresh();
+  function wrap(before, after) {
+    var s = md.selectionStart, e = md.selectionEnd, v = md.value;
+    md.value = v.slice(0, s) + before + v.slice(s, e) + after + v.slice(e);
+    md.selectionStart = s + before.length; md.selectionEnd = e + before.length;
+    md.focus(); md.dispatchEvent(new Event("input"));
+  }
+  function prefixLines(prefix) {
+    var s = md.value.lastIndexOf("\n", md.selectionStart - 1) + 1, e = md.selectionEnd, v = md.value;
+    var block = v.slice(s, e).split("\n").map(function (l) { return l.startsWith(prefix) ? l : prefix + l; }).join("\n");
+    md.value = v.slice(0, s) + block + v.slice(e);
+    md.focus(); md.dispatchEvent(new Event("input"));
+  }
+  document.querySelectorAll("[data-md]").forEach(function (b) {
+    b.addEventListener("click", function () {
+      var k = b.dataset.md;
+      if (k === "bold") wrap("**", "**");
+      else if (k === "italic") wrap("*", "*");
+      else if (k === "heading") prefixLines("## ");
+      else if (k === "bullet") prefixLines("- ");
+    });
+  });
+  var form = document.getElementById("doc-form");
+  var dirty = false;
+  md.addEventListener("input", function () { dirty = true; });
+  if (form) form.addEventListener("submit", function () { dirty = false; });
+  window.addEventListener("beforeunload", function (e) { if (dirty) { e.preventDefault(); e.returnValue = ""; } });
+})();
+
+// Attachment pickers: keep the preview, edit and changes links in step with the chosen document.
+document.querySelectorAll("select[data-att]").forEach(function (select) {
+  var links = select.closest(".att-row").querySelector(".att-links");
+  function sync() {
+    var ref = select.value, kind = select.dataset.att, email = links.dataset.email;
+    var pdf = links.querySelector("[data-link=pdf]"), edit = links.querySelector("[data-link=edit]"),
+        diff = links.querySelector("[data-link=diff]");
+    pdf.hidden = edit.hidden = !ref;
+    diff.hidden = ref.indexOf("doc:") !== 0;
+    if (ref) {
+      pdf.href = "/documents/pdf?ref=" + encodeURIComponent(ref);
+      edit.href = "/documents/new?kind=" + kind + "&base=" + encodeURIComponent(ref) + "&email=" + email;
+    }
+    if (ref.indexOf("doc:") === 0) diff.href = "/documents/" + ref.slice(4) + "/diff";
+  }
+  select.addEventListener("change", sync);
+  sync();
+});

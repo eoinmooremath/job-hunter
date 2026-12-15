@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block title %}{{ doc.name }}{% endblock %}
+{% block content %}
+<p class="crumbs"><a href="/documents">Resumes &amp; letters</a> /</p>
+<div class="page-head">
+  <h1>{{ doc.name }} <span class="badge plain-badge">{{ 'resume' if doc.kind == 'resume' else 'cover letter' }}</span></h1>
+  <div class="actions" style="margin:0">
+    {% if base %}<a class="button secondary" href="/documents/{{ doc.id }}/diff">Changes from {{ base_label }}</a>{% endif %}
+    <a class="button secondary" href="/documents/new?kind={{ doc.kind }}&base=doc:{{ doc.id }}">Edit as a new version</a>
+    <a class="button" href="/documents/pdf?ref=doc:{{ doc.id }}" target="_blank">PDF</a>
+  </div>
+</div>
+<p class="meta muted">Created {{ doc.created_at|local(True) }}{% if base %} · made from {{ base_label }}{% endif %}</p>
+{% if used %}<p class="meta">Attached to: {% for u in used %}<a href="/emails/{{ u.email_id }}">#{{ u.email_id }} {{ u.contact_name }} ({{ u.company }}, {{ u.status }})</a>{{ ', ' if not loop.last }}{% endfor %}</p>{% endif %}
+<article class="card doc-preview">{{ html }}</article>
+{% endblock %}

@@ -24,6 +24,7 @@ from email.utils import parseaddr, parsedate_to_datetime
 from typing import Callable, ContextManager, Mapping
 from urllib.parse import quote
 
+from . import documents
 from .db import Database
 from .sending import MailServer, SendingSettings, _blocked_reason, build_message, local_now, to_utc_iso
 
@@ -120,6 +121,7 @@ def save_to_drafts(db: Database, settings: SendingSettings, connect: Callable[[]
             drafts = special_folder(imap, "\\Drafts", "[Gmail]/Drafts")
             for row in rows:
                 message = build_message(row, settings)
+                documents.attach(db, message, row["id"])
                 status, _ = imap.append(drafts, "(\\Draft)", imaplib.Time2Internaldate(time.time()),
                                         message.as_bytes())
                 if status != "OK":

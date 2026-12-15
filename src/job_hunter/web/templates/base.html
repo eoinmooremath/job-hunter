@@ -22,6 +22,7 @@
   <a href="/send" class="{{ 'on' if page == 'send' }}" title="Sending">{{ ic.icon('sending') }}<span class="label">Sending</span>
     {% if nav_due %}<span class="count due">{{ nav_due }} due</span>{% endif %}</a>
   <a href="/sent" class="{{ 'on' if page in ('sent', 'email') }}" title="Sent log">{{ ic.icon('sent') }}<span class="label">Sent log</span></a>
+  <a href="/documents" class="{{ 'on' if page in ('documents', 'document', 'document_edit', 'diff') }}" title="Resumes &amp; letters">{{ ic.icon('doc') }}<span class="label">Resumes &amp; letters</span></a>
   <a href="/followups" class="{{ 'on' if page == 'followups' }}" title="Follow-ups">{{ ic.icon('followups') }}<span class="label">Follow-ups</span>
     {% if nav_followups %}<span class="count">{{ nav_followups }}</span>{% endif %}</a>
   <div class="foot">

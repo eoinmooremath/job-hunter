@@ -19,6 +19,59 @@ from ..sending import local_now, to_utc_iso
 SENDER = {"name": "Sam Example", "email": "sam.example@example.com"}
 RAW_CONFIG = {"sender": SENDER, "outreach": {"sending_enabled": False, "follow_up_days": 4}}
 
+RESUMES = {
+    "standard": ("Data Scientist", """# Sam Example
+Data scientist · sam.example@example.com · fictional, for the demo only
+
+## Experience
+
+### Senior Data Scientist, Northwind Payments (2021 – present)
+- Built and ran the forecasting service used for quarterly planning
+- Designed the experimentation framework six product teams use; ran over 120 A/B tests
+- Own the dbt and Snowflake models behind the revenue dashboards
+
+### Data Analyst, Brightside Logistics (2018 – 2021)
+- Wrote the SQL pipelines in BigQuery that replaced a weekly manual report
+
+## Skills
+Python, SQL, dbt, Snowflake, BigQuery, experiment design
+"""),
+    "ml_engineer": ("ML Engineer", """# Sam Example
+Machine learning engineer · sam.example@example.com · fictional, for the demo only
+
+## Experience
+
+### Senior Data Scientist, Northwind Payments (2021 – present)
+- Built and ran the forecasting service used for quarterly planning, from notebook to production
+- Designed the experimentation framework six product teams use
+
+## Skills
+Python, SQL, model serving, monitoring
+"""),
+}
+
+BASE_COVER = """# Sam Example
+sam.example@example.com
+
+Dear Hiring Team,
+
+I build experimentation and forecasting systems that product teams rely on every week.
+
+At Northwind Payments I designed the experimentation framework six product teams use and ran over 120 A/B tests.
+
+Thank you for your time. I would be glad to talk.
+
+Sincerely,
+
+Sam Example
+"""
+
+
+def demo_raw_config(folder: Path) -> dict:
+    """The demo's config: sending off, and its own made-up resumes in `folder`."""
+    return {**RAW_CONFIG, "resumes": [{"name": name, "path": str(folder / "resumes" / f"{name}.md"), "title": title}
+                                      for name, (title, _) in RESUMES.items()]}
+
 
 class NotConnected:
     """Stands in for Gmail in the demo: every Gmail button says so instead of connecting."""
@@ -104,6 +157,9 @@ Sam Example"""
 def seed_demo(folder: Path) -> Path:
     """Fill `folder` with a demo database and draft files. Returns the database path."""
     folder.mkdir(parents=True, exist_ok=True)
+    (folder / "resumes").mkdir(exist_ok=True)
+    for name, (_, text) in RESUMES.items():
+        (folder / "resumes" / f"{name}.md").write_text(text, encoding="utf-8")
     drafts = folder / "drafts"
     drafts.mkdir(exist_ok=True)
     db_path = folder / "demo.db"
@@ -202,6 +258,25 @@ def _seed(db: Database, drafts: Path) -> None:
         db.add_event(first_sent["id"], "reply", f"from {first_sent['to_email']}: Re: {first_sent['subject']} "
                                                 "(matched by thread)", ref="<demo-reply@example.com>")
         db.set_outcome(first_sent["id"], "callback", "call booked for Thursday")
+    from .. import documents
+
+    base = documents.create(db, "cover_letter", "Cover letter (base)", BASE_COVER)
+    specific = documents.create(
+        db, "cover_letter", "Cover letter · Northwind Analytics",
+        BASE_COVER.replace("Dear Hiring Team,", "Dear Dana,").replace(
+            "I build experimentation", "I am writing about the Senior Data Scientist role at Northwind Analytics. I build "
+            "experimentation").replace("every week.", "every week, which is the work your team describes."),
+        based_on=f"doc:{base}", job_id=job_ids[0])
+    tailored = documents.create(
+        db, "resume", "standard v2 Northwind",
+        RESUMES["standard"][1].replace("## Skills", "## Selected results\n- Cut planning error with the forecasting "
+                                                     "service used for quarterly planning\n\n## Skills"),
+        based_on="profile:standard", job_id=job_ids[0])
+    first_draft = db.conn.execute("SELECT id FROM emails WHERE status = 'draft' ORDER BY id LIMIT 1").fetchone()
+    if first_draft:
+        raw = {"resumes": [{"name": n, "path": str(drafts.parent / "resumes" / f"{n}.md")} for n in RESUMES]}
+        documents.choose(db, raw, first_draft["id"], "resume", f"doc:{tailored}")
+        documents.choose(db, raw, first_draft["id"], "cover_letter", f"doc:{specific}")
     for service, action, credits in (("serpapi", "search", 1), ("serpapi", "search", 1), ("hunter", "email_finder", 1),
                                      ("hunter", "email_verifier", 0.5), ("model", "draft_email", 0)):
         db.log_usage(service, action, credits)

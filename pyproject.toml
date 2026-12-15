@@ -13,6 +13,8 @@ dependencies = [
     "jinja2>=3.1.6",
     "python-multipart>=0.0.34",
     "uvicorn>=0.57.0",
+    "fpdf2>=2.9.0",
+    "markdown>=3.11.4",
 ]
 
 [project.scripts]
