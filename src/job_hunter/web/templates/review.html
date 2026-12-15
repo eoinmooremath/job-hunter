@@ -5,6 +5,8 @@
 <p class="hint">Edits are saved to the draft file and the database together. Approving sends nothing: approved
   emails go out only when a send run happens, inside the sending window ({{ settings.send_hours.describe() }}),
   and only if sending is turned on.</p>
+<p class="kbd-help"><kbd>j</kbd>/<kbd>k</kbd> next / previous draft · <kbd>e</kbd> edit body · <kbd>s</kbd> save ·
+  <kbd>a</kbd> approve · <kbd>Esc</kbd> leave the text box</p>
 
 {% for c in cards %}
 {% set e = c.row %}

@@ -309,11 +309,12 @@ def cmd_serve(args, config: Config | None, db: Database | None) -> int:
             print(f"Port {args.port} is already in use (another dashboard?). Try --port {args.port + 1}.")
             return 1
     if args.demo:
-        from .web.demo import RAW_CONFIG, seed_demo
+        from .web.demo import RAW_CONFIG, NotConnected, seed_demo
 
         folder = Path(tempfile.mkdtemp(prefix="job-hunter-demo-"))
         # Sending off and no mail server: the demo cannot send, whatever config.yaml and .env say.
-        app = create_app(seed_demo(folder), raw_config=RAW_CONFIG, env={}, banner="Demo data")
+        app = create_app(seed_demo(folder), raw_config=RAW_CONFIG, env={}, banner="Demo data",
+                         imap_factory=NotConnected, gmail_links=True)
         print(f"Demo data (made-up people at example.com) in {folder}. Nothing can be sent.")
     else:
         app = create_app(config.database, config_path=args.config)
@@ -355,6 +356,12 @@ def cmd_check_replies(args, config: Config, db: Database) -> int:
         return 1
     report = sending.check_replies(db, lambda: sending.imap_login(server), days=args.days)
     print(f"{report.checked} inbox messages checked, {report.recorded} new replies recorded.")
+    if db.emails_in_drafts():
+        from . import gmail
+
+        synced = gmail.sync_sent(db, lambda: sending.imap_login(server), days=args.days)
+        print(f"{len(synced.marked_sent)} of the emails saved to Gmail Drafts were found in Sent and recorded as sent.")
+        report.notes.extend(synced.notes)
     for note in report.notes:
         print(f"  note: {note}")
     return 1 if report.notes else 0

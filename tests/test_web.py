@@ -256,7 +256,7 @@ def test_the_demo_renders_and_cannot_send(tmp_path):
     app = create_app(seed_demo(tmp_path), raw_config=RAW_CONFIG, env={}, banner="Demo data")
     c = TestClient(app)
     for path in ("/", "/jobs", "/review", "/sent", "/send", *(f"/jobs/{i}" for i in range(1, 7)),
-                 *(f"/emails/{i}" for i in range(1, 12))):
+                 *(f"/emails/{i}" for i in range(1, 13))):
         response = c.get(path)
         assert response.status_code == 200, path
         assert "Demo data" in response.text

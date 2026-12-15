@@ -17,7 +17,17 @@ from ..models import Candidate, JobPosting
 from ..sending import local_now, to_utc_iso
 
 SENDER = {"name": "Sam Example", "email": "sam.example@example.com"}
-RAW_CONFIG = {"sender": SENDER, "outreach": {"sending_enabled": False}}
+RAW_CONFIG = {"sender": SENDER, "outreach": {"sending_enabled": False, "follow_up_days": 4}}
+
+
+class NotConnected:
+    """Stands in for Gmail in the demo: every Gmail button says so instead of connecting."""
+
+    def __enter__(self):
+        raise ConnectionError("the demo is not connected to Gmail")
+
+    def __exit__(self, *exc):
+        return False
 
 JOBS = [
     ("Northwind Analytics", "Senior Data Scientist", "New York, NY", 84),
@@ -41,6 +51,7 @@ PEOPLE = [
     (4, "Sky Rivera", "ML Engineering Manager", "hiring_manager"),
     (4, "Jamie Ortiz", "Recruiter", "recruiter"),
     (1, "Drew Park", "Staff Engineer", "other"),
+    (2, "Robin Shaw", "Recruiting Coordinator", "recruiter"),
 ]
 
 # person index, what happens to their email, warnings at drafting
@@ -56,6 +67,7 @@ PLAN = [
     (8, "due", []),
     (9, "opted_out", []),
     (10, "interrupted", []),
+    (11, "in_drafts", []),
 ]
 
 CHECKS = [
@@ -174,6 +186,8 @@ def _seed(db: Database, drafts: Path) -> None:
             # They asked not to be contacted after the email was approved: a send run must skip it.
             db.conn.execute("UPDATE contacts SET do_not_contact = 1 WHERE email = ?", (address,))
             db.conn.commit()
+        elif fate == "in_drafts":
+            db.mark_in_drafts(email_id, f"<demo-draft-{email_id}@example.com>")
         elif fate in ("sent", "failed", "interrupted"):
             db.claim_for_sending(email_id)
             sent_at = to_utc_iso(moment - timedelta(days=days_ago))

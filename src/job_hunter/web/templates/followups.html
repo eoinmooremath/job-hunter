@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% import "_icons.html" as ic %}
+{% block title %}Follow-ups{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Follow-ups <span class="muted small-h">{{ rows|length }}</span></h1>
+  {% if use_gmail %}
+  <form method="post" action="/gmail/sync"><input type="hidden" name="back" value="/followups">
+    <button type="submit" class="secondary">{{ ic.icon('mail') }} Sync with Gmail</button></form>
+  {% endif %}
+</div>
+<p class="hint">Sent emails with no reply and no outcome after {{ days }} days (<code>outreach.follow_up_days</code>
+  in config.yaml). Nothing is sent from here: write a short follow-up in the same thread yourself, then mark it done.
+  Anyone who asked not to be contacted is left out.</p>
+{% if rows %}
+<table class="plain">
+  <thead><tr><th>Who</th><th>Where</th><th>Sent</th><th class="num">Waiting</th><th>Variant</th><th></th></tr></thead>
+  <tbody>
+  {% for item in rows %}{% set e = item.row %}
+    <tr>
+      <td><a href="/emails/{{ e.id }}">{{ e.contact_name }}</a>
+        <span class="badge role-{{ e.contact_role }}">{{ ROLE_LABELS.get(e.contact_role, e.contact_role) }}</span>
+        <div class="muted small">{{ e.to_email }}</div></td>
+      <td>{{ e.company }}<div class="muted small"><a href="/jobs/{{ e.job_id }}">{{ e.job_title }}</a></div></td>
+      <td class="nowrap">{{ e.sent_at|local }}</td>
+      <td class="num">{{ item.days }} days</td>
+      <td>{{ e.variant }}</td>
+      <td class="nowrap">
+        {% if use_gmail and e.message_id %}<a class="button small-btn" href="{{ gmail_thread(e.message_id) }}" target="_blank" rel="noopener noreferrer">{{ ic.icon('mail') }} Open thread</a>{% endif %}
+        <form method="post" action="/emails/{{ e.id }}/followed-up" class="inline"><button class="small-btn">Mark followed up</button></form>
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="muted">Nothing to follow up. Emails appear here {{ days }} days after sending if nobody has answered.</p>
+{% endif %}
+{% endblock %}

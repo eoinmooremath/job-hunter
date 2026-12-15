@@ -7,20 +7,23 @@ so the CLI can run alongside it.
 from __future__ import annotations
 
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Callable, Iterator, Mapping
+import csv
+import imaplib
+import io
+from typing import Callable, ContextManager, Iterator, Mapping
 from urllib.parse import urlencode
 
 from fastapi import Depends, FastAPI, Form, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import drafting
+from .. import drafting, gmail
 from ..db import OUTCOMES, Database
 from ..sending import (
-    MailerFactory, MailServer, SendingSettings, load_raw_config, local_now, next_send_slot, send_due,
+    MailerFactory, MailServer, SendingSettings, check_replies, imap_login, load_raw_config, local_now, next_send_slot, send_due,
     smtp_mailer, to_utc_iso,
 )
 from . import charts
@@ -48,6 +51,12 @@ def local_time(value: str | None, with_year: bool = False) -> str:
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=timezone.utc)
     return moment.astimezone().strftime("%a %d %b %Y, %H:%M" if with_year else "%a %d %b, %H:%M")
+
+
+def csv_safe(value) -> str:
+    """A cell a spreadsheet will not run as a formula (names and titles come from the web)."""
+    text = "" if value is None else str(value)
+    return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
 
 
 def as_local(value: str | None) -> datetime | None:
@@ -105,13 +114,17 @@ def redirect(path: str, msg: str = "", err: str = "", anchor: str = "") -> Redir
 
 def create_app(db_path: str | Path, config_path: str | Path = "config.yaml", raw_config: Mapping | None = None,
                mailer_factory: MailerFactory | None = None, env: Mapping[str, str] | None = None,
-               clock: Callable[[], datetime] | None = None, banner: str = "") -> FastAPI:
+               clock: Callable[[], datetime] | None = None, banner: str = "",
+               imap_factory: Callable[[], ContextManager[imaplib.IMAP4]] | None = None,
+               gmail_links: bool | None = None) -> FastAPI:
     """Build the dashboard.
 
     `raw_config` (tests) replaces reading `config_path`; otherwise config.yaml is read again on
     every page, so a change to the sending settings takes effect without a restart.
     `banner` is shown in the side bar on every page (the demo uses it).
     `mailer_factory` (tests) replaces the SMTP connection built from `env` (default: os.environ).
+    `imap_factory` (tests, demo) replaces the IMAP connection to Gmail built from `env`.
+    `gmail_links` forces the Gmail buttons on or off; by default they show when the account is Gmail.
     """
     app = FastAPI(title="job-hunter", docs_url=None, redoc_url=None, openapi_url=None)
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
@@ -145,8 +158,34 @@ def create_app(db_path: str | Path, config_path: str | Path = "config.yaml", raw
         server = mail_server()
         return None if server.missing() else (lambda: smtp_mailer(server))
 
+    def imap() -> Callable[[], ContextManager[imaplib.IMAP4]]:
+        if imap_factory is not None:
+            return imap_factory
+        server = mail_server()
+        return lambda: imap_login(server)
+
+    def gmail_account() -> str:
+        return settings().from_email or mail_server().user
+
+    def use_gmail() -> bool:
+        return gmail_links if gmail_links is not None else gmail.is_gmail(mail_server(), settings().from_email)
+
+    def follow_up_days() -> int:
+        value = (raw().get("outreach") or {}).get("follow_up_days", 7) if isinstance(raw().get("outreach"), Mapping) else 7
+        return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 7
+
+    def followups(db: Database) -> list:
+        return db.followups_due(to_utc_iso(now() - timedelta(days=follow_up_days())))
+
     def render(request: Request, db: Database, name: str, **context) -> HTMLResponse:
+        account = gmail_account()
+        context.setdefault("use_gmail", use_gmail())
         context.update(
+            gmail_account=account,
+            gmail_thread=lambda message_id: gmail.thread_url(message_id, account),
+            gmail_person=lambda address: gmail.person_url(address, account),
+            gmail_drafts_url=f"https://mail.google.com/mail/u/{account or 0}/#drafts",
+            nav_followups=len(followups(db)),
             nav_drafts=db.email_status_counts().get("draft", 0),
             nav_due=len(db.due_emails(to_utc_iso(now()))),
             msg=request.query_params.get("msg", ""),
@@ -403,7 +442,7 @@ def create_app(db_path: str | Path, config_path: str | Path = "config.yaml", raw
     def send_page(request: Request, db: Database = Depends(get_db)):
         current, moment = settings(), now()
         day_start = moment.replace(hour=0, minute=0, second=0, microsecond=0)
-        return render(request, db, "send.html", settings=current, report=None,
+        return render(request, db, "send.html", settings=current, report=None, in_drafts=db.emails_in_drafts(),
                       due=db.due_emails(to_utc_iso(moment)), waiting=db.approved_unsent(),
                       sent_today=db.sent_count_since(to_utc_iso(day_start)),
                       in_window=current.send_hours.allows(moment), missing=mail_server().missing()
@@ -414,10 +453,86 @@ def create_app(db_path: str | Path, config_path: str | Path = "config.yaml", raw
         current, moment = settings(), now()
         report = send_due(db, current, mailer(), now=moment, dry_run=bool(dry_run))
         day_start = moment.replace(hour=0, minute=0, second=0, microsecond=0)
-        return render(request, db, "send.html", settings=current, report=report,
+        return render(request, db, "send.html", settings=current, report=report, in_drafts=db.emails_in_drafts(),
                       due=db.due_emails(to_utc_iso(moment)), waiting=db.approved_unsent(),
                       sent_today=db.sent_count_since(to_utc_iso(day_start)),
                       in_window=current.send_hours.allows(moment), missing=mail_server().missing()
                       if mailer_factory is None else [])
+
+    # ---- Gmail -------------------------------------------------------------------------
+
+    def gmail_back(back: str, email_id: int | None = None) -> str:
+        return f"/emails/{email_id}" if back == "email" and email_id else "/send"
+
+    @app.post("/emails/{email_id}/gmail-draft")
+    def gmail_draft(email_id: int, back: str = Form("email"), db: Database = Depends(get_db)):
+        email_or_404(db, email_id)
+        report = gmail.save_to_drafts(db, settings(), imap(), [email_id])
+        target = gmail_back(back, email_id)
+        if report.saved:
+            return redirect(target, msg="Saved to Gmail Drafts. Send it from Gmail; Sync with Gmail records it as sent.")
+        reasons = [r for _, r in report.skipped] + report.notes
+        return redirect(target, err="Not saved to Gmail Drafts: " + ("; ".join(reasons) or "unknown reason"))
+
+    @app.post("/gmail/drafts")
+    def gmail_drafts_all(db: Database = Depends(get_db)):
+        ids = [row["id"] for row in db.approved_unsent()]
+        if not ids:
+            return redirect("/send", err="Nothing approved is waiting.")
+        report = gmail.save_to_drafts(db, settings(), imap(), ids)
+        detail = "; ".join([f"#{i}: {r}" for i, r in report.skipped] + report.notes)
+        if report.saved:
+            return redirect("/send", msg=report.summary() + (f" ({detail})" if detail else ""))
+        return redirect("/send", err="Nothing saved to Gmail Drafts: " + (detail or "unknown reason"))
+
+    @app.post("/emails/{email_id}/drafts-back")
+    def drafts_back(email_id: int, db: Database = Depends(get_db)):
+        email_or_404(db, email_id)
+        if db.drafts_back_to_queue(email_id):
+            return redirect(f"/emails/{email_id}", msg="Back in the send queue. Delete the copy in Gmail Drafts "
+                                                     "yourself, or it may be sent twice.")
+        return redirect(f"/emails/{email_id}", err="Only an email waiting in Gmail Drafts can go back to the queue.")
+
+    @app.post("/gmail/sync")
+    def gmail_sync(back: str = Form("/sent"), db: Database = Depends(get_db)):
+        target = back if back in ("/sent", "/send", "/followups", "/") else "/sent"
+        sent = gmail.sync_sent(db, imap(), now=now())
+        replies = check_replies(db, imap(), now=now())
+        notes = [n for n in sent.notes + replies.notes if not n.startswith("No emails are waiting")]
+        msg = (f"Gmail synced: {len(sent.marked_sent)} sent from Gmail recorded, "
+               f"{replies.recorded} new repl{'y' if replies.recorded == 1 else 'ies'}.")
+        return redirect(target, msg=msg, err="; ".join(notes))
+
+    @app.get("/sent.csv")
+    def sent_csv(db: Database = Depends(get_db)):
+        out = io.StringIO()
+        writer = csv.writer(out)
+        writer.writerow(["id", "sent_at", "name", "email", "role", "company", "job", "variant", "status", "outcome",
+                         "message_id"])
+        for e in db.outreach_log():
+            writer.writerow([csv_safe(v) for v in (e["id"], e["sent_at"] or "", e["contact_name"], e["to_email"],
+                                                  e["contact_role"], e["company"], e["job_title"], e["variant"],
+                                                  e["status"], e["outcome"], e["message_id"])])
+        return Response(out.getvalue(), media_type="text/csv",
+                        headers={"Content-Disposition": 'attachment; filename="job-hunter-sent.csv"'})
+
+    # ---- follow-ups ---------------------------------------------------------------------
+
+    @app.get("/followups", response_class=HTMLResponse)
+    def followups_page(request: Request, db: Database = Depends(get_db)):
+        moment = now()
+        rows = []
+        for row in followups(db):
+            sent_at = as_local(row["sent_at"])
+            rows.append({"row": row, "days": (moment - sent_at).days if sent_at else None})
+        return render(request, db, "followups.html", rows=rows, days=follow_up_days())
+
+    @app.post("/emails/{email_id}/followed-up")
+    def followed_up(email_id: int, note: str = Form(""), db: Database = Depends(get_db)):
+        row = email_or_404(db, email_id)
+        if row["status"] != "sent":
+            return redirect("/followups", err="Only a sent email can be followed up.")
+        db.add_event(email_id, "followed_up", note.strip() or "followed up")
+        return redirect("/followups", msg=f"Marked {row['to_email']} as followed up.")
 
     return app

@@ -41,6 +41,24 @@
   {% endif %}
 </form>
 
+{% if use_gmail %}
+<h2>Gmail</h2>
+<p class="hint">Rather press Send yourself? Put approved emails in Gmail Drafts instead. They leave the send queue,
+  and "Sync with Gmail" records each one as sent once it is in your Sent folder. The same checks apply: only approved
+  emails, never to a do-not-contact address, never twice to one address.</p>
+<div class="actions">
+  <form method="post" action="/gmail/drafts" class="inline confirm" data-confirm="Save every approved, waiting email to Gmail Drafts?">
+    <button type="submit" class="secondary" {{ 'disabled' if not waiting }}>Save {{ waiting|length }} approved to Gmail Drafts</button></form>
+  <form method="post" action="/gmail/sync" class="inline"><input type="hidden" name="back" value="/send">
+    <button type="submit" class="secondary">Sync with Gmail</button></form>
+</div>
+{% if in_drafts %}
+<h3>Waiting in Gmail Drafts <span class="muted small-h">{{ in_drafts|length }}</span></h3>
+<ul>{% for d in in_drafts %}<li><a href="/emails/{{ d.id }}">#{{ d.id }}</a> {{ d.contact_name }} at {{ d.company }} &lt;{{ d.to_email }}&gt;</li>{% endfor %}</ul>
+<p><a href="{{ gmail_drafts_url }}" target="_blank" rel="noopener noreferrer">Open Gmail Drafts &#8599;</a></p>
+{% endif %}
+{% endif %}
+
 {% set later = waiting|rejectattr('id', 'in', due|map(attribute='id')|list)|list %}
 <h2>Scheduled later <span class="muted small-h">{{ later|length }}</span></h2>
 {% if later %}

@@ -1,10 +1,18 @@
 {% extends "base.html" %}
+{% import "_icons.html" as ic %}
 {% block title %}Sent log{% endblock %}
 {% block content %}
-<h1>Sent log <span class="muted small-h">{{ rows|length }}</span></h1>
+<div class="page-head">
+  <h1>Sent log <span class="muted small-h">{{ rows|length }}</span></h1>
+  <div class="actions" style="margin:0">
+    {% if use_gmail %}<form method="post" action="/gmail/sync"><input type="hidden" name="back" value="/sent">
+      <button type="submit" class="secondary" title="Record drafts you sent from Gmail, and replies in your inbox">{{ ic.icon('mail') }} Sync with Gmail</button></form>{% endif %}
+    <a class="button secondary" href="/sent.csv">{{ ic.icon('download') }} CSV</a>
+  </div>
+</div>
 {% if rows %}
 <table class="plain">
-  <thead><tr><th>#</th><th>Who</th><th>Where</th><th>Job</th><th>Sent</th><th>Variant</th><th>Outcome</th><th>Latest</th></tr></thead>
+  <thead><tr><th>#</th><th>Who</th><th>Where</th><th>Job</th><th>Sent</th><th>Variant</th><th>Outcome</th><th>Latest</th>{% if use_gmail %}<th></th>{% endif %}</tr></thead>
   <tbody>
   {% for e in rows %}
     <tr>
@@ -19,7 +27,8 @@
         <div class="err-text small">interrupted: check your Sent folder</div>{% else %}{{ e.sent_at|local }}{% endif %}</td>
       <td>{{ e.variant }}</td>
       <td>{% if e.outcome %}<span class="badge oc-{{ e.outcome }}">{{ OUTCOME_LABELS.get(e.outcome, e.outcome) }}</span>{% else %}<span class="muted">none yet</span>{% endif %}</td>
-      <td class="muted small">{{ e.last_event or '' }}{% if e.last_event_at %} · {{ e.last_event_at|local }}{% endif %}</td>
+      <td class="muted small">{{ (e.last_event or '')|replace('_', ' ') }}{% if e.last_event_at %} · {{ e.last_event_at|local }}{% endif %}</td>
+      {% if use_gmail %}<td>{% if e.message_id and e.status == 'sent' %}<a class="gmail-link" href="{{ gmail_thread(e.message_id) }}" target="_blank" rel="noopener noreferrer" title="Open the thread in Gmail">{{ ic.icon('mail') }}<span class="small">Gmail</span></a>{% endif %}</td>{% endif %}
     </tr>
   {% endfor %}
   </tbody>
