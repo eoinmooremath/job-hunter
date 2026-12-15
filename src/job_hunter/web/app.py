@@ -23,6 +23,7 @@ from ..sending import (
     MailerFactory, MailServer, SendingSettings, load_raw_config, local_now, next_send_slot, send_due,
     smtp_mailer, to_utc_iso,
 )
+from . import charts
 from .readers import draft_text, file_fingerprint, read_analysis, read_json_list, save_draft
 
 HERE = Path(__file__).parent
@@ -47,6 +48,19 @@ def local_time(value: str | None, with_year: bool = False) -> str:
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=timezone.utc)
     return moment.astimezone().strftime("%a %d %b %Y, %H:%M" if with_year else "%a %d %b, %H:%M")
+
+
+def as_local(value: str | None) -> datetime | None:
+    """A stored UTC ISO time as a local, aware datetime (None if missing or unreadable)."""
+    if not value:
+        return None
+    try:
+        moment = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment.astimezone()
 
 
 def picker_value(moment: datetime) -> str:
@@ -176,7 +190,34 @@ def create_app(db_path: str | Path, config_path: str | Path = "config.yaml", raw
                  for r in db.usage_summary()]
         waiting = db.approved_unsent()
         return render(request, db, "overview.html", counts=counts, statuses=statuses, table=table, usage=usage,
-                      waiting=waiting, settings=settings())
+                      waiting=waiting, settings=settings(), **overview_charts(db, counts, statuses, table))
+
+    def overview_charts(db: Database, counts: Mapping, statuses: Mapping, table: list) -> dict:
+        approved_ever = sum(statuses.get(s, 0) for s in ("approved", "sending", "sent", "failed", "in_drafts"))
+        stages = [("Jobs found", counts["jobs"]), ("Scored for fit", counts["jobs_scored"]),
+                  ("Contacts with an address", counts["contacts_with_address"]),
+                  ("Emails drafted", sum(statuses.values())), ("Approved", approved_ever),
+                  ("Sent", counts["sent"]), ("Replied", counts["replied"]),
+                  ("Callback or interview", counts["callbacks"])]
+        sent_times = [parsed for (at,) in db.conn.execute(
+            "SELECT sent_at FROM emails WHERE status = 'sent' AND sent_at IS NOT NULL") if (parsed := as_local(at))]
+        # When each sent email was first answered: a reply found in the inbox, or an outcome set by hand.
+        reply_times = [parsed for (at,) in db.conn.execute(
+            "SELECT MIN(v.at) FROM email_events v JOIN emails e ON e.id = v.email_id WHERE e.status = 'sent' AND "
+            "(v.kind = 'reply' OR (v.kind = 'outcome' AND (v.note LIKE 'replied%' OR v.note LIKE 'callback%' OR "
+            "v.note LIKE 'interview%' OR v.note LIKE 'not_interested%'))) GROUP BY v.email_id") if (parsed := as_local(at))]
+        weeks = charts.weeks_of(sent_times, reply_times, now().date())
+        rows, by_role = [], {}
+        for line in table:
+            arms = [charts.Arm(v, c["replied"], c["delivered"]) for v, c in zip(VARIANTS, line["cells"])]
+            label = "All roles" if line["role"] == "all" else ROLE_LABELS.get(line["role"], line["role"])
+            rows.append((label, arms))
+            by_role[line["role"]] = arms
+        late, early = by_role.get("all", [charts.Arm(v, 0, 0) for v in VARIANTS])
+        return {"funnel_svg": charts.funnel(stages), "funnel_rows": stages,
+                "weekly_svg": charts.weekly_columns(weeks), "weeks": weeks,
+                "ab_svg": charts.interval_chart(rows, list(VARIANTS)), "ab_rows": rows,
+                "ab_verdict": charts.experiment_verdict(late, early), "wilson": charts.wilson}
 
     # ---- jobs -------------------------------------------------------------------------
 

@@ -48,7 +48,7 @@ def test_every_page_renders(demo):
 
 def test_overview_shows_counts_and_the_experiment(demo):
     page = client(demo).get("/").text
-    assert "jobs found" in page and "contacts found" in page and "emails sent" in page
+    assert "jobs found" in page.lower() and "contacts found" in page.lower() and "emails sent" in page.lower()
     assert "disclosure_late" in page and "disclosure_early" in page and "Hiring manager" in page
     assert "0 of 1 (0%)" in page  # one hiring manager sent disclosure_late, no reply yet
     assert "email_verifier" in page and "0.5" in page  # credits from api_usage
