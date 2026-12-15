@@ -1,7 +1,7 @@
 """Lead briefs: a short, cited note on one contact, so a first email can open with something real.
 
-The research is done by the Claude Code subagent in `.claude/agents/lead-researcher.md`, from
-public professional sources only. This module is the plumbing around it:
+The research is automated (`research`), from public professional sources only; the runbook in
+`agents/lead-researcher.md` has an agent check and finish the brief. This module is the plumbing:
 
 - `card` gives the agent what the contact finder stored about one contact, where to write the
   brief, and which of your own files to compare against;

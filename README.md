@@ -696,9 +696,10 @@ brief through any of the person's contact ids and prints identity, openers with 
 ground, style notes and a "do not use" list; `show <id> --json` gives the same as JSON. A letter uses at most
 one opener, in your own words, and none if identity is `unconfirmed`.
 
-**The Claude Code agent.** `.claude/agents/lead-researcher.md` runs `research`, checks each point of the
-brief against the gathered material, removes anything unsupported or too personal, and fills gaps from open
-web pages. It never opens LinkedIn and never contacts anyone.
+**The lead-researcher agent.** `agents/lead-researcher.md` is a runbook any coding agent can follow (see
+`AGENTS.md`): it runs `research`, checks each point of the brief against the gathered material, removes
+anything unsupported or too personal, and fills gaps from open web pages. It never opens LinkedIn and never
+contacts anyone. The research itself is plain Python, so the agent is optional.
 
 **What is never collected:** home address or anything finer than a city, phone numbers, email addresses,
 family, health, religion, politics, sexuality, finances, age, anything behind a login, and anything from

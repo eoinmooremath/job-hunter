@@ -6,6 +6,9 @@ config.yaml
 # This must never reach a public repository.
 data/
 
+# Local coding-agent settings and worktrees (the shared instructions are AGENTS.md and agents/).
+.claude/
+
 .venv/
 __pycache__/
 *.pyc
