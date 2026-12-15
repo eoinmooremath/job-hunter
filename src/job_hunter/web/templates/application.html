@@ -42,7 +42,7 @@
     <div class="plabel">
       <b>{{ f.label }}</b>
       {% if f.required %}<span class="badge req">required</span>{% endif %}
-      <span class="badge src">{{ SOURCE_LABELS.get(a.source, a.source) }}</span>
+      <span class="badge src">{{ 'blank (optional)' if a.source == 'blank' and not a.needs_you else SOURCE_LABELS.get(a.source, a.source) }}</span>
       <span class="muted small">{{ f.kind }}{% if f.section %} · {{ f.section }}{% endif %}</span>
     </div>
     {% if f.description %}<div class="muted small">{{ f.description }}</div>{% endif %}

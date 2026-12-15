@@ -13,7 +13,7 @@ returns:
   shape. Every survey field is voluntary and is never answered for the user.
 
 Field types seen live: String, Email, Phone, LongText, Boolean, ValueSelect, MultiValueSelect,
-Location, Date, File. The form is only read here: nothing calls Ashby's submit mutation.
+Location, Date, File. The form is only read here, with a read-only query; nothing submits it.
 """
 
 from __future__ import annotations

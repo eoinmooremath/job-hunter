@@ -425,3 +425,13 @@ def test_dashboard_review_page_edit_and_approve(setup):
     assert "msg=" in approved.headers["location"] and db.application(app_id)["status"] == "approved"
     assert "ready to submit" in client.get(f"/applications/{app_id}").text
     assert client.get("/applications/999").status_code == 404
+
+
+def test_no_code_in_the_applying_package_can_submit():
+    """A guard on the hard rule: the package only reads forms. It never names a submit endpoint or a
+    GraphQL mutation, and its only POST is Ashby's read query."""
+    source = "\n".join(p.read_text(encoding="utf-8") for p in (Path(packets.__file__).parent).glob("*.py"))
+    lowered = source.lower()
+    assert "mutation" not in lowered
+    assert "applicationformsubmit" not in lowered and "/applications/new" not in lowered
+    assert source.count('"POST"') == 1 and 'request(client, "ashby", "POST"' in source
