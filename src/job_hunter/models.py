@@ -152,11 +152,27 @@ class Candidate(BaseModel):
     title_source: str = ""  # profile when the title was read from their LinkedIn profile
 
 
+def _require_posting_quote(schema: dict) -> None:
+    # Optional in Python (older stored drafts have none), but required in what the model is asked
+    # for: models leave optional fields out.
+    if "posting_quote" not in schema.setdefault("required", []):
+        schema["required"].append("posting_quote")
+
+
 class Match(BaseModel):
+    model_config = {"json_schema_extra": _require_posting_quote}
+
     need: str = Field(description="One thing the posting asks for, in a few words taken from the posting.")
+    posting_quote: str = Field(
+        default="",
+        description="The posting's own words for this need, copied character for character from the posting: "
+                    "one short sentence or the bold lead of a bullet, such as \"Design and deliver production-grade "
+                    "agents.\" Never paraphrase.",
+    )
     resume_quote: str = Field(
-        description="Words copied character for character from the resume that show the sender has done this. "
-                    "Do not paraphrase, shorten with ellipses, or combine separate passages."
+        description="Words copied character for character from the resume or projects that show the sender has "
+                    "done this: one sentence at most. Do not paraphrase, shorten with ellipses, or combine "
+                    "separate passages."
     )
 
 

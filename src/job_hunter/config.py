@@ -154,6 +154,9 @@ class Config(BaseModel):
     # Your skills with your own levels and years. When the file exists, fit is scored from it
     # (see skills.py); otherwise from quotes of the resume.
     skills_path: str = "data/skills.yaml"
+    # Write-ups of your own projects (Markdown), citable in emails like resume lines: a quote from
+    # one is checked against these files as strictly as a quote from the resume.
+    project_files: list[str] = Field(default_factory=list)
     # Your standard answers for application forms (see applicant.example.yaml).
     applicant_path: str = "data/applicant.yaml"
     searches: list[Search] = Field(default_factory=list)
@@ -183,6 +186,11 @@ class Config(BaseModel):
 
     def resume_named(self, name: str) -> ResumeProfile | None:
         return next((p for p in self.resume_profiles() if p.name == name), None)
+
+    def projects_text(self) -> str:
+        """The project write-ups, joined; missing files are skipped."""
+        texts = [Path(p).read_text(encoding="utf-8").strip() for p in self.project_files if Path(p).is_file()]
+        return "\n\n".join(t for t in texts if t)
 
 
 def load_config(path: str | Path = "config.yaml") -> Config:

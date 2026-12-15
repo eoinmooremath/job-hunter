@@ -206,9 +206,27 @@ Rules it follows:
 
 Fill in `sender` in `config.yaml` and save your resume first.
 
-- The model writes three things only: the subject, an opening, and a paragraph on fit.
+- The model writes three things only: the subject, an opening, and a paragraph on fit. It also
+  picks two or three pairs: the posting's own words for a need, and your words that meet it.
+- The program shows those pairs to the reader in place of the fit paragraph, under "Your
+  posting, next to my work:". Each pair is the posting's line in quotes, then your line with
+  where you did it, for example:
+
+  ```
+  - "Own the agent work; support the whole product."
+    Worked directly with the client from idea to delivery. (AI Engineer, Bravent)
+  ```
+
+  A pair is shown only if both sides are found word for word: the posting line in the posting,
+  yours in your resume or in a project write-up (`project_files`). Pairs that fail are listed as
+  warnings. With fewer than two good pairs, the model's fit paragraph is used instead.
+- `project_files` lists Markdown write-ups of your own work, such as this pipeline. They're
+  quotable like your resume, and checked just as strictly.
 - The program adds the rest from `config.yaml`: the note on how the email was produced, your
   contact line, the opt-out line and your name. The model never sees your contact details.
+- `job-hunter redraft <id> ...` (or `--job <id>`) writes drafts again in the current form: same
+  person, same A/B version. The previous text is kept as notes in the draft file. Only drafts
+  still waiting for review can be rewritten.
 - Each draft is saved as a file in `data/drafts/`. Edit it there; `approve` takes the text from
   the file. Approval does not send anything.
 - One person gets one email, even if they turn up for several postings.
@@ -386,25 +404,29 @@ makes go to `data/applications/files/<job>/`, named "<Your Name> - Resume.pdf" a
 "<Your Name> - Cover letter.pdf". Approve a job's cover letter before building its packet, or
 rebuild the packet after (`job-hunter apply <id> --rebuild`).
 
-### Later: filling the real form in a browser (not built)
+### Filling the real form in a browser
 
-A later step could save the typing while still leaving the decision and the submit button to you:
+"Open and fill the real form" on a packet's page (or `job-hunter fill <packet id>`) opens the
+posting's own form in a new Edge or Chrome window that you can see, using Playwright. It then:
 
-1. From an approved packet only, open its `apply_url` in a visible browser window that you
-   control (for example Playwright with a headed Chromium, or a browser extension), never headless.
-2. For each answer with a value, find the input by the board's key. Greenhouse and Lever inputs
-   carry the names stored as `key` (and `alt_keys`); Ashby's page is built by script, so its inputs
-   would have to be matched by label or by the field path, which has not been checked against the
-   rendered page yet. Type text, pick options by label, tick checkboxes, attach `resume_to_attach` through
-   the file input, and for Ashby's Location box type the place and wait for you to pick the match.
-3. Skip every field marked `left_for_you_on_the_form` and every blank one. Highlight them on the
-   page so you can see what remains.
-4. Stop there. The code would hold no reference to the submit button and send no request of its
-   own; a check in tests would fail the build if any code path clicks or posts to a submit
-   endpoint. If a CAPTCHA or bot check appears, it is yours to deal with; the tool does nothing
-   about it.
-5. You read the filled form, change anything, answer the remaining questions and press submit
-   yourself, then run `job-hunter mark-submitted <id>`.
+1. Types every answer that has a value, picks options in drop-downs (including the searchable ones
+   Greenhouse uses), ticks boxes, and attaches the resume and cover letter files.
+2. Finds each field by the board's own name or id for it, then by its label. A field that can't be
+   found that way goes to the local model (`llm.parse_model`). The model is shown the page's actual
+   controls (labels, names, types, options) and says which control each leftover answer belongs in.
+   Boards word and lay out their forms differently, and this is how the tool adjusts. The model only
+   points at a control: the value is still the packet's. The code refuses a control of the wrong
+   kind (a file into a text box), one already filled, or one used twice. `--no-model` turns this
+   off.
+3. Outlines filled fields in green and fields left for you in amber, and docks a panel on the
+   right of the page. The panel lists the attachments, what is left for you (with why), and what
+   was filled (with where each answer came from).
+4. Stops there. It never submits: no code clicks a submit button, presses Enter in a field, or
+   sends a request of its own, and a test fails the build if that changes. These boards run bot
+   checks (reCAPTCHA, Turnstile, hCaptcha). Those are yours, and nothing here touches them.
+
+You read the filled form, answer what is left, and press Submit yourself. Then mark the packet
+submitted on the dashboard.
 
 ## Sending
 

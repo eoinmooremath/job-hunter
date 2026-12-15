@@ -523,6 +523,15 @@ class Filler:
             what = "need sponsorship" if sponsorship else "are authorized to work"
             return self._value(field, fact, "rule",
                                f"Your profile says whether you {what} in {country}.")
+        if field.kind == "select" and _has(r"\bstate\b", label) and _has(r"resid|live|located|based", label) \
+                and me.location.region:
+            # "Please select the state in which you currently reside": your region, if it is an option.
+            option = next((o.label for o in field.options
+                           if o.label.strip().lower() == me.location.region.strip().lower()), "")
+            if option:
+                return Answer(field=field, value=option, source="rule",
+                              note=f"Your profile puts you in {me.location.region}.")
+            return None
         if is_choice and _has(r"\b(currently )?(located|based|living|reside|residing) in\b", label) \
                 and not _has(r"relocat|willing|time ?zone", label):
             named = countries_in(label)

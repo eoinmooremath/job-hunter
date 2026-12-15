@@ -24,6 +24,10 @@ resume_path: data/master_resume.md
 # quotes of your resume. `job-hunter skills` checks every link.
 skills_path: data/skills.yaml
 
+# Write-ups of your own projects (Markdown, "### Project name (year)" headings), quotable in
+# emails like resume lines and checked just as strictly.
+project_files: []
+
 # Keyword searches, used by the JSearch and LinkedIn sources.
 searches:
   - keywords: "data scientist"

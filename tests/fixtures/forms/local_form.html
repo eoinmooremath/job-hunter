@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Apply</title></head>
+<body>
+<form id="application" action="https://example.com/never" method="post"
+      onsubmit="window.submitted = true; event.preventDefault();">
+  <label for="first_name">First Name</label><input id="first_name" name="first_name" type="text">
+  <label for="email">Email</label><input id="email" name="email" type="text">
+  <label>Resume/CV <input id="resume" name="resume" type="file"></label>
+  <label>Cover Letter <input id="cover_letter" name="cover_letter" type="file"></label>
+  <label for="q_auth">Are you legally authorized to work in the United States?</label>
+  <select id="q_auth" name="question_1"><option value="">Select...</option><option value="1">Yes</option><option value="0">No</option></select>
+  <label for="q_salary">What is your salary expectation?</label><input id="q_salary" name="question_2" type="text">
+  <fieldset><legend>Pronouns</legend>
+    <label><input type="checkbox" name="pronouns" value="he">He/him</label>
+    <label><input type="checkbox" name="pronouns" value="they">They/them</label>
+  </fieldset>
+  <label for="why">Why Acme?</label><textarea id="why" name="question_3"></textarea>
+  <label for="pref">What should we call you?</label><input id="pref" name="q_pref" type="text">
+  <label for="site">Your portfolio</label><input id="site" name="q_site" type="text">
+  <button type="submit" id="submit" onclick="window.clickedSubmit = true">Submit application</button>
+</form>
+</body></html>

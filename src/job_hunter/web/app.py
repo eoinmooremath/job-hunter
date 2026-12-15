@@ -152,7 +152,8 @@ def create_app(db_path: str | Path, config_path: str | Path = "config.yaml", raw
                mailer_factory: MailerFactory | None = None, env: Mapping[str, str] | None = None,
                clock: Callable[[], datetime] | None = None, banner: str = "",
                imap_factory: Callable[[], ContextManager[imaplib.IMAP4]] | None = None,
-               gmail_links: bool | None = None, writer_factory: Callable[[], tuple] | None = None) -> FastAPI:
+               gmail_links: bool | None = None, writer_factory: Callable[[], tuple] | None = None,
+               fill_launcher: Callable[[int], None] | None = None) -> FastAPI:
     """Build the dashboard.
 
     `raw_config` (tests) replaces reading `config_path`; otherwise config.yaml is read again on
@@ -163,7 +164,18 @@ def create_app(db_path: str | Path, config_path: str | Path = "config.yaml", raw
     `gmail_links` forces the Gmail buttons on or off; by default they show when the account is Gmail.
     `writer_factory` (tests) returns (backend, model) for model-written cover letters, in place of
     the `llm` settings in config.yaml.
+    `fill_launcher` (tests) replaces opening the browser window that fills a packet's real form.
     """
+
+    def launch_fill(app_id: int) -> None:
+        """A separate process, so the dashboard keeps working while the browser window is open."""
+        import subprocess
+        import sys
+
+        subprocess.Popen([sys.executable, "-m", "job_hunter.applying.browser", str(app_id), "--db", str(db_path),
+                          "--config", str(config_path)])
+
+    fill = fill_launcher or launch_fill
     app = FastAPI(title="job-hunter", docs_url=None, redoc_url=None, openapi_url=None)
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
     templates = Jinja2Templates(directory=HERE / "templates")
@@ -684,6 +696,20 @@ def create_app(db_path: str | Path, config_path: str | Path = "config.yaml", raw
         except ValueError as exc:
             return redirect(f"/applications/{app_id}", err=str(exc))
         return redirect(f"/applications/{app_id}", msg=f"Packet {app_id} needs review again.")
+
+    @app.post("/applications/{app_id}/fill")
+    def application_fill(app_id: int, db: Database = Depends(get_db)):
+        row = application_or_404(db, app_id)
+        if row["status"] in ("submitted", "rejected"):
+            return redirect(f"/applications/{app_id}", err=f"Packet {app_id} is {row['status']}.")
+        if not safe_url(row["apply_url"]):
+            return redirect(f"/applications/{app_id}", err="This packet has no link to the real form.")
+        try:
+            fill(app_id)
+        except Exception as exc:  # no browser, no Playwright: say so on the page
+            return redirect(f"/applications/{app_id}", err=f"Could not open the browser: {exc}")
+        return redirect(f"/applications/{app_id}", msg="Opening the real form in a new browser window and filling it. "
+                        "Nothing will be submitted: check it, answer what is left, and press Submit yourself.")
 
     @app.post("/applications/{app_id}/submitted")
     def application_submitted(app_id: int, submitted_on: str = Form(""), db: Database = Depends(get_db)):

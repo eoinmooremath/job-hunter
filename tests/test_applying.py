@@ -501,6 +501,32 @@ def test_cover_letter_seam_uses_only_an_approved_letter(setup):
     assert cover.value and cover.source == "profile" and "Linear letter" in cover.note
 
 
+def test_the_state_you_live_in_comes_from_your_profile():
+    states = [Option(label=s, value=s) for s in ("Arizona", "California", "Colorado")]
+    field = FormField(key="q", label="Please select the state in which you currently reside", kind="select",
+                      required=True, options=states)
+    me = applicant(location={"city": "Los Angeles", "region": "California", "country": "United States"})
+    answer = Filler(me, job()).fill(field)
+    assert answer.value == "California" and answer.source == "rule"
+    elsewhere = applicant(location={"city": "Austin", "region": "Texas", "country": "United States"})
+    assert Filler(elsewhere, job()).fill(field).is_blank()  # not an option: left for you
+
+
+def test_dashboard_opens_the_filled_form_but_never_for_a_finished_packet(setup):
+    db, _, _, _ = setup
+    app_id, _ = build(setup)
+    opened = []
+    client = TestClient(create_app(db.path, raw_config={}, env={}, fill_launcher=opened.append))
+    assert "Open and fill the real form" in client.get(f"/applications/{app_id}").text
+    response = client.post(f"/applications/{app_id}/fill", follow_redirects=False)
+    assert response.status_code == 303 and "msg=" in response.headers["location"] and opened == [app_id]
+    assert client.get(f"/applications/{app_id}/fill").status_code == 405  # never on a plain link
+    packets.approve(db, app_id, checked=True)
+    packets.mark_submitted(db, app_id, "2026-12-10T12:00:00+00:00")
+    again = client.post(f"/applications/{app_id}/fill", follow_redirects=False)
+    assert "err=" in again.headers["location"] and opened == [app_id]
+
+
 def test_dashboard_review_page_edit_and_approve(setup):
     db, _, _, _ = setup
     app_id, packet = build(setup)

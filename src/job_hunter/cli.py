@@ -334,6 +334,39 @@ def cmd_draft(args, config: Config, db: Database) -> int:
     return 0
 
 
+def cmd_fill(args, config: Config, db: Database) -> int:
+    """Open a packet's real form in a visible browser, filled in, with a panel of what was filled."""
+    from .applying import browser
+
+    db.close()  # the browser step opens its own connection and may stay open for a long time
+    argv = [str(args.id), "--db", str(config.database), "--config", str(args.config), "--browser", args.browser]
+    if args.no_model:
+        argv.append("--no-model")
+    print("Opening the real form in a new browser window. Nothing will be submitted: check it, answer what is "
+          "left, and press Submit yourself. Close the window when you are done.")
+    return browser.main(argv)
+
+
+def cmd_redraft(args, config: Config, db: Database) -> int:
+    model = config.llm.draft_model or config.llm.parse_model
+    drafter = drafting.Drafter(build_backend(config.llm), model, config.sender, config.outreach)
+    ids = list(args.ids)
+    if args.job is not None:
+        ids += [r["id"] for r in db.emails_for_job(args.job) if r["status"] == "draft"]
+    if not ids:
+        print("Give draft ids, or --job with drafts waiting for review.")
+        return 1
+    print(f"Rewriting {len(ids)} draft{'s' if len(ids) != 1 else ''} with {model}. Nothing is sent.")
+    failed = 0
+    for email_id in dict.fromkeys(ids):
+        try:
+            drafting.redraft(db, config, drafter, email_id)
+        except (ValueError, LLMError) as exc:
+            failed += 1
+            print(f"  draft {email_id}: {exc}")
+    return 1 if failed else 0
+
+
 def cmd_drafts(args, config: Config, db: Database) -> int:
     rows = db.emails(args.status)
     if not rows:
@@ -552,6 +585,16 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("people", help="list the contacts found so far")
     p.add_argument("--job", type=int)
 
+    p = sub.add_parser("fill", help="open an application packet's real form in a browser window, filled in "
+                                    "(never submits)")
+    p.add_argument("id", type=int, help="the packet id (job-hunter apply prints it)")
+    p.add_argument("--browser", default="msedge", help="msedge or chrome")
+    p.add_argument("--no-model", action="store_true", help="place fields by fixed rules only")
+
+    p = sub.add_parser("redraft", help="write drafts again in the current form, same person and version (sends nothing)")
+    p.add_argument("ids", type=int, nargs="*", help="draft ids")
+    p.add_argument("--job", type=int, help="every draft for this job id that is still waiting for review")
+
     p = sub.add_parser("draft", help="write an email for each contact with a usable address (sends nothing)")
     p.add_argument("--job", type=int, help="draft only for this job id")
     p.add_argument("--limit", type=int, help="write at most this many")
@@ -595,7 +638,7 @@ def build_parser() -> argparse.ArgumentParser:
 COMMANDS = {
     "ingest": cmd_ingest, "analyze": cmd_analyze, "skills": cmd_skills, "jobs": cmd_jobs, "show": cmd_show,
     "contacts": cmd_contacts, "people": cmd_people, "watch": cmd_watch,
-    "draft": cmd_draft, "drafts": cmd_drafts, "approve": cmd_approve, "reject": cmd_reject,
+    "draft": cmd_draft, "redraft": cmd_redraft, "fill": cmd_fill, "drafts": cmd_drafts, "approve": cmd_approve, "reject": cmd_reject,
     "watchlist": cmd_watchlist, "status": cmd_status,
 }
 COMMANDS.update({"serve": cmd_serve, "send": cmd_send, "check-replies": cmd_check_replies})

@@ -34,8 +34,18 @@ AI or automation, no sign-off.
 
 How to write it:
 - Start by choosing the two or three places where what the posting asks for and what the resume \
-shows overlap most strongly. For each, copy the supporting words from the resume exactly. If the \
-resume does not show something, it is not a match: leave it out rather than stretch.
+shows overlap most strongly. For each, copy the posting's own words for the need exactly (a short \
+sentence or the bold lead of a bullet from <posting>) and the supporting words from the resume or \
+projects exactly (one sentence at most). These pairs are shown to the reader side by side, so \
+pick the ones a reader would find most convincing and least generic. If the resume does not show \
+something, it is not a match: leave it out rather than stretch.
+- The projects (between <projects> tags, when given) are the sender's own work and may be quoted \
+like the resume. When the role is about building agents or AI systems, the sender's agent \
+pipeline in the projects is direct evidence: it is the system that produced this email, so make \
+one of the pairs cite it.
+- Every pair needs its posting_quote filled in. The best posting quotes are the short bold leads \
+of the posting's bullets, such as "Design and deliver production-grade agents." or "Own the agent \
+work; support the whole product.", copied exactly.
 - Every statement about the sender must come from the resume. Do not invent employers, years, \
 numbers, tools or results, and do not round up or inflate what is there.
 - Write the way a capable person writes to a peer: first person, plain words, concrete details \
@@ -62,6 +72,8 @@ STOCK_PHRASES = (
     "leverag", "passionate", "excited", "thrilled", "synergy", "hope this finds you", "innovation",
     "dynamic", "fast-paced", "proven track record", "results-driven", "!",
 )
+
+POSTING_CHARS = 8000  # of the posting's text given to the model, enough for the role and requirements
 
 ROLE_LABELS = {
     "hiring_manager": "likely the hiring manager for this role",
@@ -115,14 +127,64 @@ def _clean(text: str) -> str:
     return re.sub(r"^(hi|hello|dear)\b[^,.]{0,40},\s*", "", text, flags=re.I)
 
 
+MATCH_HEADING = "Your posting, next to my work:"
+
+
+def _source_of(quote: str, material: str) -> str:
+    """The "### Role, Employer (dates)" heading a quoted line sits under, shortened to
+    "Role, Employer", or "" when it cannot be found."""
+    target = plain_words(quote)
+    heading = ""
+    for line in material.splitlines():
+        if line.startswith("### "):
+            heading = re.split(r"\s+\(|\s+·\s+", line[4:].strip(), maxsplit=1)[0].strip()
+        elif target and target in plain_words(line):
+            return heading
+    return ""
+
+
+def match_block(matches, posting: str, material: str, limit: int = 3) -> tuple[str, list[str]]:
+    """The reader-facing list of the posting's own words next to the sender's, built by code from
+    the model's pairs. A pair is shown only if both quotes are found word for word: the posting
+    quote in the posting, the work quote in the resume or projects. Returns (text, problems)."""
+    posting_words, material_words = plain_words(posting), plain_words(material)
+    lines, problems, seen = [], [], set()
+    for m in matches:
+        asked, did = " ".join(m.posting_quote.split()).strip(), " ".join(m.resume_quote.split()).strip()
+        if not asked and quoted_in(m.need, posting_words) and len(plain_words(m.need).split()) >= 3:
+            asked = " ".join(m.need.split())  # the model put the posting's own words in `need`
+        if not asked:
+            continue
+        # One sentence of the sender's work is enough beside the posting's line.
+        did = re.split(r"(?<=[a-z0-9)])\.\s+(?=[A-Z])", did, maxsplit=1)[0]
+        if len(plain_words(asked).split()) < 3 or not quoted_in(asked, posting_words):
+            problems.append(f'Left out of the match list: "{asked}" is not in the posting word for word.')
+            continue
+        if len(plain_words(did).split()) < 3 or not quoted_in(did, material_words):
+            problems.append(f'Left out of the match list: "{did}" is not in your resume or projects word for word.')
+            continue
+        if plain_words(asked) in seen:
+            continue
+        seen.add(plain_words(asked))
+        where = _source_of(did, material)
+        did_text = did if did.endswith((".", "!", "?")) else did + "."
+        lines.append(f'- "{asked.rstrip()}"\n  {did_text}' + (f" ({where})" if where else ""))
+        if len(lines) == limit:
+            break
+    if len(lines) < 2:
+        return "", problems
+    return MATCH_HEADING + "\n\n" + "\n".join(lines), problems
+
+
 def assemble(draft: EmailDraft, first_name: str, variant: str, sender: SenderSettings,
-             outreach: OutreachSettings) -> str:
+             outreach: OutreachSettings, match_text: str = "") -> str:
     disclosure = outreach.disclosure.strip()
     if disclosure and sender.process_url:
         disclosure += f" The code is at {sender.process_url}"
     blocks = {
         "opening": _clean(draft.opening),
-        "fit": _clean(draft.fit),
+        # The checked side-by-side list replaces the fit paragraph when there are two pairs or more.
+        "fit": match_text or _clean(draft.fit),
         "disclosure": disclosure,
         "closing": f"{outreach.closing.strip()} {contact_line(sender)}".strip(),
         "opt_out": outreach.opt_out.strip(),
@@ -193,10 +255,12 @@ class Drafter:
         self.outreach = outreach
 
     def write(self, job: Mapping, analysis: JobAnalysis, contact: Mapping, variant: str,
-              resume: str, self_title: str = "", lead_brief: str = "") -> Draft:
-        """Draft one email from `resume`, the version chosen for this job, and the contact's
-        lead brief (see leads.for_drafting) when there is one."""
+              resume: str, self_title: str = "", lead_brief: str = "", projects: str = "") -> Draft:
+        """Draft one email from `resume`, the version chosen for this job, the sender's project
+        write-ups, and the contact's lead brief (see leads.for_drafting) when there is one."""
         resume = resume.strip()
+        projects = projects.strip()
+        posting = (job["description"] or "").strip() if "description" in job.keys() else ""
         def bullets(heading: str, items: list[str]) -> str:
             return f"{heading}\n" + "\n".join(f"- {item}" for item in items) if items else ""
 
@@ -212,20 +276,28 @@ class Drafter:
             bullets("What the posting requires:", analysis.must_haves),
             bullets("What the posting would also like:", analysis.nice_to_haves),
             bullets("What the person will do:", analysis.responsibilities),
+            f"<posting>\n{posting[:POSTING_CHARS]}\n</posting>" if posting else "",
             f"<lead_brief>\n{lead_brief.strip()}\n</lead_brief>" if lead_brief.strip() else "",
         ]
         user = "\n\n".join(section for section in sections if section)
         system = f"{DRAFT_SYSTEM}\n\n<resume>\n{resume}\n</resume>"
+        if projects:
+            system += f"\n\n<projects>\n{projects}\n</projects>"
         written = self.backend.ask(self.model, system, user, EmailDraft, temperature=self.outreach.temperature)
 
+        material = f"{resume}\n\n{projects}".strip()
+        match_text, match_problems = match_block(written.matches, posting, material) if posting else ("", [])
         first_name = contact["name"].split()[0]
-        body = assemble(written, first_name, variant, self.sender, self.outreach)
+        body = assemble(written, first_name, variant, self.sender, self.outreach, match_text)
+        # When the checked list replaces the fit paragraph, the reader never sees that paragraph:
+        # check the words that go out, not the ones left behind.
+        shown = written.model_copy(update={"fit": ""}) if match_text else written
         return Draft(
             subject=_clean(written.subject),
             body=body,
             variant=variant,
-            warnings=check(written, body, resume, f"{job['title']} {job['company']} {user}",
-                           self.outreach.max_words),
+            warnings=check(shown, body, material, f"{job['title']} {job['company']} {user}",
+                           self.outreach.max_words) + match_problems,
             evidence=[m.model_dump() for m in written.matches],
         )
 
@@ -325,7 +397,8 @@ def create_drafts(db: Database, config: Config, drafter: Drafter, job_id: int | 
                                seed=contact["email"])
         lead_text, sources, brief_note = lead_material(db, config, job, contact)
         try:
-            draft = drafter.write(job, analysis, contact, variant, resume, profile.title, lead_text)
+            draft = drafter.write(job, analysis, contact, variant, resume, profile.title, lead_text,
+                                  config.projects_text())
         except LLMError as exc:
             report.failed += 1
             report.notes.append(f"{label}: {exc}")
@@ -354,6 +427,64 @@ def create_drafts(db: Database, config: Config, drafter: Drafter, job_id: int | 
         flag = f" ({len(draft.warnings)} to check)" if draft.warnings else ""
         log(f"  draft {email_id}: {label}, {profile.name} resume, {variant}{flag} -> {path}")
     return report
+
+
+def redraft(db: Database, config: Config, drafter: Drafter, email_id: int,
+            log: Callable[[str], None] = print) -> Draft:
+    """Write a draft again (same person, same A/B version) and replace its text, checks and file.
+    Only drafts still waiting for review can be rewritten. The old text is kept in the file's notes."""
+    row = db.email(email_id)
+    if row is None:
+        raise ValueError(f"no draft with id {email_id}")
+    if row["status"] != "draft":
+        raise ValueError(f"email {email_id} is {row['status']}; only drafts can be rewritten")
+    contact = db.conn.execute("SELECT * FROM contacts WHERE id = ?", (row["contact_id"],)).fetchone()
+    job, analysis = db.job(row["job_id"]), db.analysis(row["job_id"])
+    if analysis is None:
+        raise ValueError(f"job {row['job_id']} has no analysis")
+    profile = config.resume_named(row["resume"] or db.analysis_resume(job["id"])) or config.pick_resume(job["title"])
+    lead_text, sources, brief_note = lead_material(db, config, job, contact)
+    draft = drafter.write(job, analysis, contact, row["variant"], profile.read(), profile.title, lead_text,
+                          config.projects_text())
+    draft.sources = sources
+    if brief_note:
+        draft.warnings.append(brief_note)
+    if contact["email_status"] == "accept_all":
+        draft.warnings.append(
+            f"{contact['email']} is a guess Hunter could not confirm: {job['company']}'s mail server "
+            "accepts every address, so a wrong one may bounce without anyone knowing.")
+    try:  # warnings added later by other checks (contacts --recheck) still apply
+        from .people import RELATION_LABELS, WARN_RELATIONS
+        relation = contact["relation"] if "relation" in contact.keys() else ""
+        if relation in WARN_RELATIONS:
+            draft.warnings.append(WARN_RELATIONS[relation].format(
+                name=contact["name"], title=contact["title"] or "unknown", company=job["company"]))
+    except ImportError:
+        pass
+    db.conn.execute("UPDATE emails SET subject = ?, body = ?, warnings = ?, evidence = ?, model = ? WHERE id = ?",
+                    (draft.subject, draft.body, json.dumps(draft.warnings), json.dumps(draft.evidence),
+                     drafter.model, email_id))
+    db.conn.commit()
+    path = Path(row["file_path"]) if row["file_path"] else (
+        config.drafts_dir / f"{email_id:04d}-{_slug(job['company'])}-{_slug(contact['name'])}.md")
+    old = ""
+    if path.is_file():
+        try:
+            old_subject, old_body = parse_file(path.read_text(encoding="utf-8"))
+            old = "\n".join(["#", "# The previous version:", f"#   Subject: {old_subject}"]
+                            + [f"#   {line}" for line in old_body.splitlines()])
+        except ValueError:
+            pass
+    text = render_file(email_id, contact["name"], contact["email"], job["company"], job["title"], draft, drafter.model)
+    if old:
+        head, _, rest = text.partition("\n\nSubject: ")
+        text = f"{head}\n{old}\n\nSubject: {rest}"
+    path.write_text(text, encoding="utf-8")
+    db.set_email_file(email_id, str(path))
+    db.log_usage("model", "draft_email", job_id=job["id"])
+    log(f"  draft {email_id} rewritten: {contact['name']} at {job['company']}, {row['variant']}"
+        + (f" ({len(draft.warnings)} to check)" if draft.warnings else ""))
+    return draft
 
 
 def approve(db: Database, email_id: int, checked: bool = False) -> tuple[str, str]:

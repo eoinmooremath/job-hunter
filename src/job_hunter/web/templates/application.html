@@ -11,10 +11,14 @@
   {% if row.file_path %}· record copy (not read back): <code>{{ row.file_path }}</code>{% endif %}</p>
 
 <div class="realform">
-  <b>Nothing here is submitted.</b> When the answers are right, open the real form, enter them, attach the resume
-  and press submit yourself.
-  {% if row.apply_url|safe_url %}<a class="button primary" href="{{ row.apply_url|safe_url }}" target="_blank"
-     rel="noopener noreferrer">Open the real application form &#8599;</a>{% endif %}
+  <b>Nothing here is submitted.</b> "Open and fill" opens the real form in a new browser window with every answer
+  typed in and the files attached, plus a panel listing what was filled and what is left for you. You check it and
+  press the form's Submit button yourself.
+  {% if row.apply_url|safe_url and row.status not in ('submitted', 'rejected') %}
+  <form method="post" action="/applications/{{ row.id }}/fill" class="inline">
+    <button type="submit" class="primary">Open and fill the real form</button></form>{% endif %}
+  {% if row.apply_url|safe_url %}<a class="button" href="{{ row.apply_url|safe_url }}" target="_blank"
+     rel="noopener noreferrer">Open it empty &#8599;</a>{% endif %}
 </div>
 
 {% for note in packet.notes %}<p class="hint">Note: {{ note }}</p>{% endfor %}
