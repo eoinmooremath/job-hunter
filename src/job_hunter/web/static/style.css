@@ -167,3 +167,4 @@ a.button.primary { background: var(--accent); color: #fff; }
 .choices { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 4px 0; font-size: 13px; }
 .reserved { font-size: 13px; padding: 4px 0; color: #6d5200; }
 ul.fwarn { margin: 4px 0 0 18px; padding: 0; color: #8a5a00; font-size: 13px; }
+.badge.sensitive { background: #efe7fb; color: #5b3a99; }

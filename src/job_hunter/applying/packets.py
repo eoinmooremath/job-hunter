@@ -1,9 +1,10 @@
 """Application packets: the proposed answers for one job's form, held for the user to check.
 
-`build_packet` reads the job's form from its board, fills it (fill.py) and stores the result twice,
-like the email drafts: a row in the `applications` table and a file in data/applications/ that
-the user can read and edit. Approving a packet marks it ready for the user to submit by hand on
-the real form. Nothing here, or anywhere in the program, submits an application.
+`build_packet` reads the job's form from its board, fills it (fill.py) and stores it: a row in the
+`applications` table, which the dashboard's Applications pages review, edit and approve, and a
+read-only copy in data/applications/ for the user's records (rewritten on every change; edits to
+it are not read back). Approving a packet marks it ready for the user to submit by hand on the
+real form. Nothing here, or anywhere in the program, submits an application.
 """
 
 from __future__ import annotations
@@ -21,9 +22,14 @@ from ..config import Config
 from ..db import Database
 from ..sources.ats import fetch_board
 from . import ashby, greenhouse, lever
+from .attachments import cover_letter_for_job, resume_file_for_job
 from .fill import SOURCE_LABELS, Answer, AnswerWriter, Filler, fill_form
 from .forms import ApplicationForm, FormError, posting_from_sighting, posting_from_url
 from .profile import Applicant
+
+# How each status reads on the dashboard.
+STATUS_LABELS = {"draft": "needs review", "approved": "ready to submit", "submitted": "submitted by hand",
+                 "rejected": "rejected"}
 
 FORM_FETCHERS = {"ashby": ashby.fetch_form, "greenhouse": greenhouse.fetch_form, "lever": lever.fetch_form}
 
@@ -66,10 +72,6 @@ class NeedsCheck(Exception):
         super().__init__("packet has points to check")
         self.warnings = warnings
         self.needs_you = needs_you
-
-
-class FileChanged(ValueError):
-    """The packet file was edited on disk after the page showing it was opened."""
 
 
 def applications_dir(config: Config) -> Path:
@@ -121,18 +123,19 @@ def build_packet(db: Database, config: Config, applicant: Applicant, job_id: int
                  form: ApplicationForm | None = None, log: Callable[[str], None] = print) -> tuple[int, Packet]:
     """Read the job's form, fill it and store the packet. Returns (application id, packet).
 
-    `form` (tests) skips fetching. A job has one live packet: `rebuild` replaces a draft, and an
-    approved or submitted packet is never replaced.
+    `form` (tests) skips fetching. A job has one live packet: `rebuild` replaces one still to be
+    reviewed, and an approved or submitted packet is never replaced.
     """
     job = db.job(job_id)
     if job is None:
         raise ValueError(f"no job with id {job_id}")
     existing = db.live_application_for_job(job_id)
     if existing is not None and not rebuild:
-        raise ValueError(f"job {job_id} already has application packet {existing['id']} ({existing['status']}); "
-                         "use --rebuild to replace a draft")
+        raise ValueError(f"job {job_id} already has application packet {existing['id']} "
+                         f"({STATUS_LABELS[existing['status']]}); use --rebuild to replace it")
     if existing is not None and existing["status"] != "draft":
-        raise ValueError(f"packet {existing['id']} is {existing['status']}; reject it first to build a new one")
+        raise ValueError(f"packet {existing['id']} is {STATUS_LABELS[existing['status']]}; reject it on the "
+                         "dashboard first to build a new one")
     if form is None:
         found = locate_posting(db, job)
         if found is None:
@@ -143,18 +146,19 @@ def build_packet(db: Database, config: Config, applicant: Applicant, job_id: int
         form = FORM_FETCHERS[ats](client, slug, posting_id)
     profile = config.resume_named(db.analysis_resume(job_id)) or config.pick_resume(job["title"])
     resume = profile.read()
-    filler = Filler(applicant, job, resume, profile.name, writer)
+    resume_file = resume_file_for_job(config, applicant, job, profile)
+    filler = Filler(applicant, job, resume, profile.name, writer, resume_file=resume_file,
+                    cover_letter=cover_letter_for_job(config, job))
     answers = fill_form(form.fields, filler)
     packet = Packet(
         job_id=job_id, company=job["company"], job_title=job["title"], ats=form.ats,
         posting_url=form.posting_url or job["url"], apply_url=form.apply_url or job["apply_url"],
-        form_source=form.source_url, resume_profile=profile.name, resume_file=applicant.resume_file(profile.name),
+        form_source=form.source_url, resume_profile=profile.name, resume_file=resume_file.path,
         model=writer.model if writer and writer.calls else "", notes=form.notes, answers=answers,
     )
     if not resume:
         packet.warnings.append(f"Resume file {profile.path} is missing or empty, so no free-text answer was drafted.")
-    if packet.resume_file and not Path(packet.resume_file).is_file():
-        packet.warnings.append(f"The resume file to upload, {packet.resume_file}, does not exist.")
+    packet.warnings += resume_warnings(packet.resume_file)
     data = packet.model_dump_json()
     if existing is not None:
         app_id = existing["id"]
@@ -175,7 +179,13 @@ def build_packet(db: Database, config: Config, applicant: Applicant, job_id: int
     return app_id, packet
 
 
-# ---- the packet file: what the person reads and edits ---------------------------------------------
+def resume_warnings(path: str) -> list[str]:
+    if path and not Path(path).is_file():
+        return [f"The resume file to upload, {path}, does not exist."]
+    return []
+
+
+# ---- the record file: a read-only copy for the user's files ---------------------------------------
 
 
 def _field_entry(answer: Answer) -> dict:
@@ -187,7 +197,7 @@ def _field_entry(answer: Answer) -> dict:
     if answer.needs_you:
         entry["needs_you"] = True
     if answer.reserved:
-        entry["left_for_you_on_the_form"] = answer.reserved
+        entry["sensitive"] = answer.reserved
     if answer.note:
         entry["note"] = answer.note
     if answer.warnings:
@@ -200,16 +210,16 @@ def _field_entry(answer: Answer) -> dict:
 def render_file(app_id: int, packet: Packet, status: str = "draft") -> str:
     needs = packet.needs_you()
     lines = [
-        f"# Application packet {app_id}: {packet.company}, {packet.job_title}",
-        "# NOTHING HERE IS SUBMITTED. Approving only marks this ready for you to submit by hand at:",
+        f"# Application packet {app_id}: {packet.company}, {packet.job_title} ({STATUS_LABELS.get(status, status)})",
+        "# NOTHING HERE IS SUBMITTED. You submit the real form yourself, at:",
         f"#   {packet.apply_url}",
-        "# Edit the `answer:` lines (and resume_to_attach) here or on the dashboard, then:",
-        f"#   job-hunter approve-application {app_id}",
-        "# Lines starting with # and every other key are rewritten from the packet; only answers are read back.",
+        f"# Review, edit and approve it on the dashboard: Applications, packet {app_id}",
+        "# (job-hunter serve). This file is a copy for your records, rewritten on every change; edits",
+        "# made here are not read back.",
     ]
     warnings = packet.all_warnings()
     if warnings:
-        lines += ["#", "# CHECK BEFORE APPROVING:"] + [f"#   - {w}" for w in warnings]
+        lines += ["#", "# TO CHECK:"] + [f"#   - {w}" for w in warnings]
     if needs:
         lines += ["#", f"# LEFT FOR YOU ({len(needs)}): answer these on the real form yourself:"]
         lines += [f"#   - {a.field.label}" + (" (required)" if a.field.required else "") for a in needs]
@@ -229,23 +239,14 @@ def render_file(app_id: int, packet: Packet, status: str = "draft") -> str:
     return "\n".join(lines) + "\n\n" + text
 
 
-def parse_file(text: str) -> tuple[dict[str, object], str | None]:
-    """The answers (by field key) and the resume file from a packet file."""
-    try:
-        data = yaml.safe_load(text) or {}
-    except yaml.YAMLError as exc:
-        raise ValueError(f"the packet file is not valid YAML: {exc}") from exc
-    if not isinstance(data, dict) or not isinstance(data.get("fields"), list):
-        raise ValueError("the packet file has no `fields` list")
-    answers = {}
-    for entry in data["fields"]:
-        if isinstance(entry, dict) and "key" in entry:
-            answers[str(entry["key"])] = entry.get("answer", "")
-    resume = data.get("resume_to_attach")
-    return answers, (str(resume) if resume is not None else None)
+def write_record(row: Mapping, packet: Packet, status: str) -> None:
+    if row["file_path"]:
+        path = Path(row["file_path"])
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(render_file(row["id"], packet, status), encoding="utf-8")
 
 
-# ---- edits, approval -------------------------------------------------------------------------------
+# ---- edits from the dashboard, approval ------------------------------------------------------------
 
 
 def _as_list(value: object) -> list[str]:
@@ -299,7 +300,7 @@ def apply_edits(packet: Packet, edits: Mapping[str, object], resume_file: str | 
     """Put the user's answers into the packet. Returns how many fields changed."""
     changed = 0
     for answer in packet.answers:
-        if answer.reserved or answer.field.key not in edits or _same(edits[answer.field.key], answer.value):
+        if answer.field.key not in edits or _same(edits[answer.field.key], answer.value):
             continue
         answer.value = checked_value(answer, edits[answer.field.key])
         changed += 1
@@ -316,8 +317,10 @@ def apply_edits(packet: Packet, edits: Mapping[str, object], resume_file: str | 
     if resume_file is not None and resume_file.strip() != packet.resume_file:
         packet.resume_file = resume_file.strip()
         packet.warnings = [w for w in packet.warnings if "resume file to upload" not in w]
-        if packet.resume_file and not Path(packet.resume_file).is_file():
-            packet.warnings.append(f"The resume file to upload, {packet.resume_file}, does not exist.")
+        packet.warnings += resume_warnings(packet.resume_file)
+        for answer in packet.answers:
+            if answer.field.kind == "file" and (answer.field.system == "resume" or answer.note.startswith("Upload")):
+                answer.value, answer.warnings = packet.resume_file, []
         changed += 1
     return changed
 
@@ -326,38 +329,17 @@ def load_packet(row: Mapping) -> Packet:
     return Packet.model_validate_json(row["packet_json"])
 
 
-def file_fingerprint(row: Mapping) -> str:
-    from ..web.readers import file_fingerprint as fingerprint
-
-    return fingerprint(row)
-
-
-def save_packet(db: Database, row: Mapping, packet: Packet, expected: str = "") -> None:
-    """Write a draft packet to its file and the database together."""
+def save_packet(db: Database, row: Mapping, packet: Packet) -> None:
+    """Store a draft packet's answers (and refresh its record file)."""
     if row["status"] != "draft":
-        raise ValueError(f"packet {row['id']} is {row['status']}; only drafts can be edited")
-    if expected and file_fingerprint(row) not in ("", expected):
-        raise FileChanged("the packet file was edited on disk after this page was opened, so it was left as it "
-                          "is. Your browser edits were not saved: reload and apply them again.")
+        raise ValueError(f"packet {row['id']} is {STATUS_LABELS[row['status']]}; only packets still to be reviewed "
+                         "can be edited")
     db.update_application_packet(row["id"], packet.model_dump_json(), packet.resume_file)
-    if row["file_path"]:
-        path = Path(row["file_path"])
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(render_file(row["id"], packet), encoding="utf-8")
-
-
-def packet_with_file_edits(row: Mapping) -> Packet:
-    """The stored packet with any answers edited in its file applied."""
-    packet = load_packet(row)
-    path = Path(row["file_path"]) if row["file_path"] else None
-    if path and path.is_file():
-        edits, resume = parse_file(path.read_text(encoding="utf-8"))
-        apply_edits(packet, edits, resume)
-    return packet
+    write_record(row, packet, "draft")
 
 
 def approve(db: Database, app_id: int, checked: bool = False) -> Packet:
-    """Mark a packet ready for the user to submit by hand, taking answers from its file so edits count.
+    """Mark a packet ready for the user to submit by hand.
 
     Raises NeedsCheck when the packet has warnings or fields left for the user and `checked` is not
     set: approving past them has to be deliberate. Submits nothing.
@@ -367,16 +349,13 @@ def approve(db: Database, app_id: int, checked: bool = False) -> Packet:
         raise ValueError(f"no application packet with id {app_id}")
     if row["status"] != "draft":
         raise ValueError(f"packet {app_id} is already {row['status']}")
-    packet = packet_with_file_edits(row)
+    packet = load_packet(row)
     warnings = packet.all_warnings()
     needs = [a.field.label for a in packet.needs_you()]
     if (warnings or needs) and not checked:
-        save_packet(db, row, packet)
         raise NeedsCheck(warnings, needs)
-    save_packet(db, row, packet)
     db.decide_application(app_id, "approved")
-    if row["file_path"]:
-        Path(row["file_path"]).write_text(render_file(app_id, packet, status="approved"), encoding="utf-8")
+    write_record(row, packet, "approved")
     return packet
 
 
@@ -387,6 +366,7 @@ def reject(db: Database, app_id: int) -> None:
     if row["status"] not in ("draft", "approved"):
         raise ValueError(f"packet {app_id} is already {row['status']}")
     db.decide_application(app_id, "rejected")
+    write_record(row, load_packet(row), "rejected")
 
 
 def unapprove(db: Database, app_id: int) -> None:
@@ -396,14 +376,16 @@ def unapprove(db: Database, app_id: int) -> None:
     db.decide_application(app_id, "draft")
 
 
-def mark_submitted(db: Database, app_id: int) -> None:
-    """Record that the user submitted the application themselves. The program never does."""
+def mark_submitted(db: Database, app_id: int, submitted_at: str | None = None) -> None:
+    """Record that the user submitted the application themselves, and when (UTC ISO; default now).
+    The program never submits."""
     row = db.application(app_id)
     if row is None:
         raise ValueError(f"no application packet with id {app_id}")
     if row["status"] != "approved":
-        raise ValueError(f"packet {app_id} is {row['status']}; approve it before marking it submitted")
-    db.decide_application(app_id, "submitted")
+        raise ValueError(f"packet {app_id} is {STATUS_LABELS[row['status']]}; approve it before marking it submitted")
+    db.decide_application(app_id, "submitted", submitted_at=submitted_at)
+    write_record(row, load_packet(row), "submitted")
 
 
 def packet_summary(packet: Packet) -> str:

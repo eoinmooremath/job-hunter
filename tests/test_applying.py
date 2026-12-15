@@ -175,8 +175,10 @@ def test_example_profile_loads_and_demographic_keys_are_refused(tmp_path):
     me = load_applicant(path)
     assert me.first() == "Alex" and me.last() == "Example" and me.resume_file("anything").endswith(".pdf")
     path.write_text("name: A\ngender: x\n", encoding="utf-8")
-    with pytest.raises(ValueError, match="demographic"):
+    with pytest.raises(ValueError, match="demographics"):
         load_applicant(path)
+    path.write_text("name: A\ndemographics:\n  gender: Female\n", encoding="utf-8")
+    assert load_applicant(path).demographics.gender == "Female"
     with pytest.raises(FileNotFoundError):
         load_applicant(tmp_path / "missing.yaml")
 
@@ -207,7 +209,7 @@ def test_linear_form_from_the_profile_and_rules():
     timezone = by_label(answers, "Are you based in a EU")
     assert timezone.is_blank() and timezone.needs_you  # not guessed from the country
     cover = by_label(answers, "Cover letter")
-    assert cover.is_blank() and cover.needs_you and "turned off" in cover.note  # no writer given
+    assert cover.is_blank() and cover.needs_you and "cover letter" in cover.note.lower()
     referral = by_label(answers, "Has someone")
     assert referral.is_blank() and not referral.needs_you  # optional
 
@@ -243,12 +245,12 @@ def test_authorization_for_a_country_not_in_the_profile_is_left_blank():
     assert answer.value == "Yes"  # the profile says Canada needs sponsorship
 
 
-def test_demographic_questions_are_never_answered_even_from_the_users_own_answers():
+def test_demographic_questions_are_never_answered_from_the_general_answers_list():
     form = greenhouse.parse_form(load("greenhouse_discord.json"), "discord", "8945798002")
     me = applicant(answers=[{"match": ["gender", "race", "veteran", "disability", "lgbt"], "answer": "Yes"}])
     answers = fill_form(form.fields, Filler(me, job(company="Discord")))
     for answer in answers:
-        if answer.field.key.startswith("demographic_"):
+        if answer.field.key.startswith("demographic_"):  # no `demographics` section in the profile
             assert answer.is_blank() and answer.reserved == "voluntary" and answer.needs_you
     assert by_label(answers, "First Name").value == "Alex"
     assert by_label(answers, "Are you legally authorized").value == "Yes"
@@ -351,9 +353,9 @@ def test_build_writes_the_file_and_the_record(setup):
     assert row["status"] == "draft" and row["resume"] == "eng" and row["resume_file"].endswith("resume.pdf")
     assert row["apply_url"].endswith("/application")
     text = Path(row["file_path"]).read_text(encoding="utf-8")
-    assert "NOTHING HERE IS SUBMITTED" in text and "LEFT FOR YOU" in text
-    edits, resume = packets.parse_file(text)
-    assert edits["_systemfield_name"] == "Alex Example" and resume.endswith("resume.pdf")
+    assert "NOTHING HERE IS SUBMITTED" in text and "LEFT FOR YOU" in text and "not read back" in text
+    record = yaml.safe_load(text)
+    assert record["fields"][0]["answer"] == "Alex Example" and record["resume_to_attach"].endswith("resume.pdf")
     assert packet.resume_profile == "eng"
     with pytest.raises(ValueError, match="already has"):
         build(setup)
@@ -361,21 +363,19 @@ def test_build_writes_the_file_and_the_record(setup):
     assert again == app_id and len(db.applications()) == 1
 
 
-def test_approval_needs_a_check_and_takes_edits_from_the_file(setup):
+def test_approval_needs_a_check_and_submission_is_recorded_by_hand(setup):
     db, _, _, _ = setup
     app_id, _ = build(setup)
     row = db.application(app_id)
-    path = Path(row["file_path"])
-    data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    for entry in data["fields"]:
-        if entry["label"] == "Cover letter":
-            entry["answer"] = "I would like to build tools for people who build software."
-        if entry["label"].startswith("Are you based in a EU"):
-            entry["answer"] = False  # YAML "No"
-    path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    packet = packets.load_packet(row)
+    cover = by_label(packet.answers, "Cover letter")
+    timezone = by_label(packet.answers, "Are you based in a EU")
+    packets.apply_edits(packet, {cover.field.key: "I would like to build tools for people who build software.",
+                                 timezone.field.key: False})
+    packets.save_packet(db, row, packet)
     with pytest.raises(packets.NeedsCheck) as caught:
         packets.approve(db, app_id)
-    assert "Cover letter" not in caught.value.needs_you  # the file edit counted
+    assert "Cover letter" not in caught.value.needs_you  # the edit counted
     packet = packets.approve(db, app_id, checked=True)
     assert db.application(app_id)["status"] == "approved"
     cover = by_label(packet.answers, "Cover letter")
@@ -383,22 +383,87 @@ def test_approval_needs_a_check_and_takes_edits_from_the_file(setup):
     assert by_label(packet.answers, "Are you based in a EU").value == "No"
     with pytest.raises(ValueError):
         packets.approve(db, app_id, checked=True)
-    packets.mark_submitted(db, app_id)
-    assert db.application(app_id)["status"] == "submitted" and db.application(app_id)["submitted_at"]
+    with pytest.raises(ValueError):
+        packets.save_packet(db, db.application(app_id), packet)  # approved answers are fixed
+    packets.mark_submitted(db, app_id, "2026-12-10T12:00:00+00:00")
+    row = db.application(app_id)
+    assert row["status"] == "submitted" and row["submitted_at"] == "2026-12-10T12:00:00+00:00"
+    assert db.application_counts()["submitted"] == 1
+    assert "submitted by hand" in Path(row["file_path"]).read_text(encoding="utf-8")
 
 
-def test_edits_to_reserved_fields_are_ignored_and_bad_options_refused():
+def test_the_user_can_answer_sensitive_fields_and_bad_options_are_refused():
     form = ashby_form("ashby_openai_research.json", OPENAI)
     answers = fill_form(form.fields, Filler(applicant(), job(company="OpenAI")))
     packet = packets.Packet(job_id=1, company="OpenAI", job_title="RE", ats="ashby", answers=answers)
     veteran = by_label(answers, "Veteran Status")
     packets.apply_edits(packet, {veteran.field.key: "I am not a protected veteran"})
-    assert veteran.is_blank()
+    assert veteran.value == "I am not a protected veteran" and veteran.source == "you"
     auth = by_label(answers, "Are you authorized")
     with pytest.raises(ValueError, match="not one of the options"):
         packets.apply_edits(packet, {auth.field.key: "Maybe"})
     packets.apply_edits(packet, {auth.field.key: "no"})
     assert auth.value == "No" and auth.source == "you"
+
+
+MY_DEMOGRAPHICS = {"gender": "Male", "race": "White", "ethnicity": "Irish, European descent", "disability": "No"}
+
+
+def test_demographics_come_only_from_the_users_own_section():
+    me = applicant(demographics=MY_DEMOGRAPHICS)
+    discord = greenhouse.parse_form(load("greenhouse_discord.json"), "discord", "8945798002")
+    answers = fill_form(discord.fields, Filler(me, job(company="Discord")))
+    assert by_label(answers, "Gender").value == "Male"
+    assert by_label(answers, "Gender Identity").value == "Man"
+    assert by_label(answers, "Race and Ethnicity").value.startswith("White")
+    assert by_label(answers, "Race or Ethnicity (optional)").value == ["White or European"]
+    assert by_label(answers, "Disability Status").value.startswith("No, I do not have a disability")
+    for label in ("Veteran Status", "I consider myself a member of the LGBTQ+"):  # not given: left blank
+        left = by_label(answers, label)
+        assert left.is_blank() and left.needs_you, label
+    given = by_label(answers, "Gender")
+    assert given.source == "profile" and given.reserved == "voluntary" and "demographics" in given.note
+    figma = greenhouse.parse_form(load("greenhouse_figma_ae.json"), "figma", "6280374004")
+    pronouns = by_label(fill_form(figma.fields, Filler(me, job())), "Pronouns")
+    assert pronouns.is_blank()  # pronouns were not given, and are not inferred from gender
+
+
+def test_consents_are_ticked_only_when_the_user_agrees_to_all():
+    form = ashby_form("ashby_openai_research.json", OPENAI)
+    agreed = fill_form(form.fields, Filler(applicant(consents={"agree_to_all": True}), job(company="OpenAI")))
+    arbitration = by_label(agreed, "Applicant Arbitration")
+    assert arbitration.value and arbitration.value[0].startswith("I acknowledge")
+    assert arbitration.warnings and not arbitration.needs_you
+    notetaker = FormField(key="n", label="May we use AI notetakers in interviews?", kind="select", required=True,
+                          options=[Option(label="No, I do not consent", value="0"),
+                                   Option(label="Yes, I consent", value="1")])
+    assert Filler(applicant(consents={"agree_to_all": True}), job()).fill(notetaker).value == "Yes, I consent"
+    assert Filler(applicant(), job()).fill(notetaker).is_blank()
+
+
+def test_cover_letters_come_only_from_the_attachment_seam():
+    from job_hunter.applying.attachments import Attachment
+
+    field = FormField(key="c", label="Cover letter", kind="long_text", required=True,
+                      description="Tell us why you want to join our team!")
+    backend = FakeWriterBackend(WrittenAnswer(answerable=True, answer="x", evidence=[]))
+    filler = Filler(applicant(), job(), RESUME, "default", AnswerWriter(backend, "m"))
+    assert filler.fill(field).is_blank() and not backend.prompts  # the model never writes one
+    letter = Attachment(path="letters/acme.pdf", text="Dear team, ...", note="approved in documents")
+    with_letter = Filler(applicant(), job(), RESUME, "default", cover_letter=letter)
+    assert with_letter.fill(field).value == "Dear team, ..."
+    upload = FormField(key="cover_letter", label="Cover Letter", kind="file", system="cover_letter")
+    assert with_letter.fill(upload).value == "letters/acme.pdf"
+
+
+def test_resume_file_seam_falls_back_to_the_chosen_resume(setup):
+    from job_hunter.applying.attachments import resume_file_for_job
+
+    db, config, me, job_id = setup
+    profile = config.pick_resume("Senior / Staff Fullstack Engineer")
+    assert resume_file_for_job(config, me, db.job(job_id), profile).path.endswith("resume.pdf")
+    bare = resume_file_for_job(config, applicant(resume_files={}), db.job(job_id), profile)
+    assert bare.path == str(RESUME_PATH) and "PDF" in bare.warning
 
 
 def test_dashboard_review_page_edit_and_approve(setup):
@@ -410,7 +475,9 @@ def test_dashboard_review_page_edit_and_approve(setup):
     page = client.get(f"/applications/{app_id}")
     assert page.status_code == 200
     assert f"https://jobs.ashbyhq.com/linear/{LINEAR[1]}/application" in page.text
-    assert "Nothing here is submitted" in page.text
+    assert "Nothing here is submitted" in page.text and f'href="/jobs/{packet.job_id}"' in page.text
+    job_page = client.get(f"/jobs/{packet.job_id}").text
+    assert f'href="/applications/{app_id}"' in job_page and "needs review" in job_page
     index = next(i for i, a in enumerate(packet.answers) if a.field.label == "Cover letter")
     form = {"action": "save", f"f{index}": "Short cover note.", "resume_file": packet.resume_file}
     saved = client.post(f"/applications/{app_id}/decide", data=form, follow_redirects=False)
@@ -418,12 +485,18 @@ def test_dashboard_review_page_edit_and_approve(setup):
     stored = packets.load_packet(db.application(app_id))
     assert by_label(stored.answers, "Cover letter").value == "Short cover note."
     assert "Short cover note." in Path(db.application(app_id)["file_path"]).read_text(encoding="utf-8")
+    assert "Needs review" in client.get("/applications").text
     refused = client.post(f"/applications/{app_id}/decide", data={"action": "approve"}, follow_redirects=False)
     assert "err=" in refused.headers["location"] and db.application(app_id)["status"] == "draft"
     approved = client.post(f"/applications/{app_id}/decide", data={"action": "approve", "checked": "1"},
                            follow_redirects=False)
     assert "msg=" in approved.headers["location"] and db.application(app_id)["status"] == "approved"
     assert "ready to submit" in client.get(f"/applications/{app_id}").text
+    done = client.post(f"/applications/{app_id}/submitted", data={"submitted_on": "2026-12-11"}, follow_redirects=False)
+    assert "msg=" in done.headers["location"]
+    row = db.application(app_id)
+    assert row["status"] == "submitted" and row["submitted_at"].startswith("2026-12-1")
+    assert "applications submitted by hand" in client.get("/").text
     assert client.get("/applications/999").status_code == 404
 
 

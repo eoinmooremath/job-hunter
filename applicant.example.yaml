@@ -2,8 +2,9 @@
 # Everything here is made up. `job-hunter apply` fills application forms from this file; anything
 # it cannot answer from here, from your resume or from the posting is left blank for you.
 #
-# There is no place for gender, race, veteran status, disability or similar questions, and the
-# program refuses a file that has them: it never answers those for you.
+# Voluntary demographic questions (gender, race, veteran status, disability) are answered only from
+# the optional `demographics` section at the end, with your own words; anything you leave out stays
+# blank on the form. Agreements and consents are left for you unless you set consents.agree_to_all.
 
 name: Alex Example
 first_name: Alex
@@ -56,3 +57,22 @@ answers:
   - match: ["in-person", "in person", "days per week", "days a week", "hybrid"]
     answer: "Yes"
     note: Open to hybrid work.
+
+# Optional. Your own answers to voluntary self-identification questions. Leave a line blank (or
+# remove the section) and that question is left for you on the form. Nothing here is guessed from
+# anything else: an answer is matched only to the form's option that says the same thing.
+demographics:
+  gender: ""
+  race: ""
+  hispanic_or_latino: ""
+  ethnicity: ""
+  veteran: ""
+  disability: ""
+  pronouns: ""
+  sexual_orientation: ""
+  lgbtq: ""
+
+# Agreements, acknowledgements and consents on forms (arbitration, "I certify", privacy notices,
+# AI notetakers). true: tick the agreeing option; each one is still listed for you to read.
+consents:
+  agree_to_all: false

@@ -179,7 +179,7 @@ def create_app(db_path: str | Path, config_path: str | Path = "config.yaml", raw
                  for r in db.usage_summary()]
         waiting = db.approved_unsent()
         return render(request, db, "overview.html", counts=counts, statuses=statuses, table=table, usage=usage,
-                      waiting=waiting, settings=settings())
+                      waiting=waiting, settings=settings(), app_counts=db.application_counts())
 
     # ---- jobs -------------------------------------------------------------------------
 
@@ -198,7 +198,8 @@ def create_app(db_path: str | Path, config_path: str | Path = "config.yaml", raw
         stored = db.analysis_row(job_id)
         analysis = read_analysis(stored["analysis_json"] if stored else None)
         return render(request, db, "job.html", job=row, stored=stored, analysis=analysis,
-                      contacts=db.contacts(job_id), emails=db.emails_for_job(job_id))
+                      contacts=db.contacts(job_id), emails=db.emails_for_job(job_id),
+                      application=db.live_application_for_job(job_id), APP_STATUS=packets.STATUS_LABELS)
 
     # ---- review queue -----------------------------------------------------------------
 
@@ -315,8 +316,9 @@ def create_app(db_path: str | Path, config_path: str | Path = "config.yaml", raw
         return redirect(f"/emails/{email_id}", msg="Marked failed. Retry it if you want it sent.")
 
     # ---- application packets ------------------------------------------------------------
-    # Approving a packet only marks it ready for the user to submit by hand on the real form.
-    # Nothing here submits an application, or contacts the job board at all.
+    # Where packets are reviewed: every field is edited here, and approving only marks a packet
+    # ready for the user to submit by hand on the real form. Nothing here submits an application
+    # or contacts the job board at all.
 
     def application_or_404(db: Database, app_id: int):
         row = db.application(app_id)
@@ -326,26 +328,22 @@ def create_app(db_path: str | Path, config_path: str | Path = "config.yaml", raw
 
     @app.get("/applications", response_class=HTMLResponse)
     def applications(request: Request, db: Database = Depends(get_db)):
-        rows = []
+        groups = {status: [] for status in ("draft", "approved", "submitted", "rejected")}
         for row in db.applications():
             try:
                 packet = packets.load_packet(row)
             except ValueError:
                 packet = None
-            rows.append({"row": row, "packet": packet})
-        return render(request, db, "applications.html", rows=rows)
+            groups.setdefault(row["status"], []).append({"row": row, "packet": packet})
+        return render(request, db, "applications.html", groups=groups, STATUS_LABELS=packets.STATUS_LABELS)
 
     @app.get("/applications/{app_id}", response_class=HTMLResponse)
     def application_page(request: Request, app_id: int, db: Database = Depends(get_db)):
         row = application_or_404(db, app_id)
-        problem = ""
-        try:
-            packet = packets.packet_with_file_edits(row) if row["status"] == "draft" else packets.load_packet(row)
-        except ValueError as exc:
-            packet, problem = packets.load_packet(row), f"The packet file could not be read ({exc}); showing the stored answers."
-        return render(request, db, "application.html", row=row, packet=packet, problem=problem,
-                      warnings=packet.all_warnings(), needs=packet.needs_you(), counts=packet.counts(),
-                      fingerprint=packets.file_fingerprint(row), SOURCE_LABELS=SOURCE_LABELS)
+        packet = packets.load_packet(row)
+        return render(request, db, "application.html", row=row, packet=packet, warnings=packet.all_warnings(),
+                      needs=packet.needs_you(), counts=packet.counts(), SOURCE_LABELS=SOURCE_LABELS,
+                      STATUS_LABELS=packets.STATUS_LABELS, today=now().strftime("%Y-%m-%d"))
 
     @app.post("/applications/{app_id}/decide")
     async def application_decide(request: Request, app_id: int):
@@ -362,19 +360,15 @@ def create_app(db_path: str | Path, config_path: str | Path = "config.yaml", raw
         row = application_or_404(db, app_id)
         target = f"/applications/{app_id}"
         if row["status"] != "draft":
-            return redirect(target, err=f"Packet {app_id} is already {row['status']}.")
+            return redirect(target, err=f"Packet {app_id} is {packets.STATUS_LABELS[row['status']]}; only a packet "
+                                        "that needs review can be edited.")
         action = str(form.get("action", ""))
         if action not in ("save", "approve"):
             return redirect(target, err=f"Unknown action {action!r}.")
-        try:
-            packet = packets.packet_with_file_edits(row)
-        except ValueError as exc:
-            return redirect(target, err=f"The packet file could not be read: {exc}")
+        packet = packets.load_packet(row)
         edits: dict[str, object] = {}
         for index, answer in enumerate(packet.answers):
             name = f"f{index}"
-            if answer.reserved:
-                continue
             if answer.field.kind == "multi_select":
                 if f"{name}__present" in form:
                     edits[answer.field.key] = [str(v) for v in form.getlist(name)]
@@ -383,12 +377,11 @@ def create_app(db_path: str | Path, config_path: str | Path = "config.yaml", raw
         resume = form.get("resume_file")
         try:
             changed = packets.apply_edits(packet, edits, str(resume) if resume is not None else None)
-            packets.save_packet(db, row, packet, expected=str(form.get("file_hash", "")))
+            packets.save_packet(db, row, packet)
         except ValueError as exc:
             return redirect(target, err=f"Not saved: {exc}")
         if action == "save":
-            return redirect(target, msg=f"Saved packet {app_id} ({changed} change{'' if changed == 1 else 's'}; "
-                                        "file and database).")
+            return redirect(target, msg=f"Saved packet {app_id} ({changed} change{'' if changed == 1 else 's'}).")
         try:
             packets.approve(db, app_id, checked=bool(form.get("checked")))
         except packets.NeedsCheck:
@@ -415,16 +408,26 @@ def create_app(db_path: str | Path, config_path: str | Path = "config.yaml", raw
             packets.unapprove(db, app_id)
         except ValueError as exc:
             return redirect(f"/applications/{app_id}", err=str(exc))
-        return redirect(f"/applications/{app_id}", msg=f"Packet {app_id} is a draft again.")
+        return redirect(f"/applications/{app_id}", msg=f"Packet {app_id} needs review again.")
 
     @app.post("/applications/{app_id}/submitted")
-    def application_submitted(app_id: int, db: Database = Depends(get_db)):
+    def application_submitted(app_id: int, submitted_on: str = Form(""), db: Database = Depends(get_db)):
         application_or_404(db, app_id)
+        when = None
+        if submitted_on.strip():
+            try:
+                day = datetime.strptime(submitted_on.strip(), "%Y-%m-%d")
+            except ValueError:
+                return redirect(f"/applications/{app_id}", err=f"{submitted_on!r} is not a date.")
+            moment = now()
+            stamp = day.replace(hour=moment.hour, minute=moment.minute) if day.date() == moment.date() \
+                else day.replace(hour=12)
+            when = to_utc_iso(stamp.astimezone())
         try:
-            packets.mark_submitted(db, app_id)
+            packets.mark_submitted(db, app_id, when)
         except ValueError as exc:
             return redirect(f"/applications/{app_id}", err=str(exc))
-        return redirect(f"/applications/{app_id}", msg=f"Recorded packet {app_id} as submitted by you.")
+        return redirect(f"/applications/{app_id}", msg=f"Recorded packet {app_id} as submitted by hand.")
 
     # ---- sent log and one email -------------------------------------------------------
 

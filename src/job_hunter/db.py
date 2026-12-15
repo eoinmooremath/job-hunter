@@ -786,14 +786,25 @@ class Database:
             "SELECT * FROM applications WHERE job_id = ? AND status != 'rejected' ORDER BY id DESC LIMIT 1", (job_id,)
         ).fetchone()
 
-    def decide_application(self, app_id: int, status: str) -> None:
+    def decide_application(self, app_id: int, status: str, submitted_at: str | None = None) -> None:
+        """Set a packet's status. 'submitted' also records when the user submitted it by hand."""
         stamp = now()
         self.conn.execute(
             "UPDATE applications SET status = ?, decided_at = ?, "
-            "submitted_at = CASE WHEN ? = 'submitted' THEN ? ELSE submitted_at END WHERE id = ?",
-            (status, stamp, status, stamp, app_id),
+            "submitted_at = CASE WHEN ? = 'submitted' THEN ? ELSE NULL END WHERE id = ?",
+            (status, stamp, status, submitted_at or stamp, app_id),
         )
         self.conn.commit()
+
+    def application_counts(self) -> dict[str, int]:
+        """Packets by status, and how many were submitted by hand in the last 7 and 30 days."""
+        out = {row["status"]: row["n"] for row in
+               self.conn.execute("SELECT status, COUNT(*) AS n FROM applications GROUP BY status")}
+        for days in (7, 30):
+            out[f"submitted_{days}d"] = self.conn.execute(
+                "SELECT COUNT(*) FROM applications WHERE status = 'submitted' "
+                f"AND julianday(submitted_at) >= julianday('now') - {days}").fetchone()[0]
+        return out
 
     def sightings(self, job_id: int) -> list[sqlite3.Row]:
         return self.conn.execute(

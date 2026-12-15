@@ -15,6 +15,8 @@
   <div class="tile"><div class="n">{{ counts.callbacks }}</div><div class="l">callbacks</div>
     <div class="s">callback or interview</div></div>
   <div class="tile"><div class="n">{{ counts.interviews }}</div><div class="l">interviews</div></div>
+  <div class="tile"><div class="n">{{ app_counts.get('submitted', 0) }}</div><div class="l">applications submitted by hand</div>
+    <div class="s">{{ app_counts.submitted_7d }} this week · <a href="/applications">{{ app_counts.get('draft', 0) }} to review, {{ app_counts.get('approved', 0) }} ready</a></div></div>
 </section>
 
 <h2>Emails by status</h2>

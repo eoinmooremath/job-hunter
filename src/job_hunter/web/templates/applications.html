@@ -1,31 +1,40 @@
 {% extends "base.html" %}
 {% block title %}Applications{% endblock %}
 {% block content %}
-<h1>Applications <span class="muted small-h">{{ rows|length }} packet{{ '' if rows|length == 1 else 's' }}</span></h1>
-<p class="hint">Each packet holds a proposed answer for every field of a job's application form. Nothing is ever
-  submitted for you: approving a packet only marks it ready, and you fill in and submit the real form yourself.
-  Build one with <code>job-hunter apply &lt;job id&gt;</code>.</p>
+<h1>Applications</h1>
+<p class="hint">Each packet holds a proposed answer for every field of a job's application form. Review and edit it
+  here. Nothing is ever submitted for you: approving marks a packet ready, then you fill in and submit the real form
+  yourself and mark it submitted here. <code>job-hunter apply &lt;job id&gt;</code> builds a packet.</p>
+
+{% for status in ('draft', 'approved', 'submitted', 'rejected') %}
+{% set rows = groups.get(status, []) %}
+{% if rows or status != 'rejected' %}
+<h2>{{ STATUS_LABELS[status]|capitalize }} <span class="muted small-h">{{ rows|length }}</span></h2>
 {% if rows %}
 <table class="plain">
-  <thead><tr><th>#</th><th>Company / role</th><th>Board</th><th>Status</th><th class="num">Fields</th>
-    <th class="num">Left for you</th><th class="num">To check</th><th>Real form</th></tr></thead>
+  <thead><tr><th>#</th><th>Company / role</th><th>Board</th><th class="num">Fields</th>
+    <th class="num">Left for you</th><th class="num">To check</th>
+    <th>{{ 'Submitted' if status == 'submitted' else 'Built' }}</th><th>Real form</th></tr></thead>
   <tbody>
   {% for r in rows %}
     {% set a = r.row %}{% set p = r.packet %}
     <tr>
       <td><a href="/applications/{{ a.id }}">{{ a.id }}</a></td>
-      <td>{{ a.company }} · <a href="/applications/{{ a.id }}">{{ a.job_title }}</a></td>
+      <td>{{ a.company }} · <a href="/applications/{{ a.id }}">{{ a.job_title }}</a>
+        <span class="muted small">(<a href="/jobs/{{ a.job_id }}">job {{ a.job_id }}</a>)</span></td>
       <td>{{ a.ats }}</td>
-      <td><span class="badge app-{{ a.status }}">{{ 'ready to submit' if a.status == 'approved' else a.status }}</span></td>
       <td class="num">{{ p.answers|length if p else '' }}</td>
-      <td class="num">{{ p.needs_you()|length if p else '' }}</td>
-      <td class="num">{{ p.all_warnings()|length if p else '' }}</td>
+      <td class="num">{{ (p.needs_you()|length or '') if p else '' }}</td>
+      <td class="num">{{ (p.all_warnings()|length or '') if p else '' }}</td>
+      <td class="muted">{{ (a.submitted_at if status == 'submitted' else a.created_at)|local }}</td>
       <td>{% if a.apply_url|safe_url %}<a href="{{ a.apply_url|safe_url }}" target="_blank" rel="noopener noreferrer">open &#8599;</a>{% endif %}</td>
     </tr>
   {% endfor %}
   </tbody>
 </table>
 {% else %}
-<p class="muted">No packets yet.</p>
+<p class="muted">None.</p>
 {% endif %}
+{% endif %}
+{% endfor %}
 {% endblock %}

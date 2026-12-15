@@ -219,27 +219,36 @@ field, and you enter them on the real form and press submit yourself.
 uv run job-hunter apply 12                      # a stored job, by id
 uv run job-hunter apply https://jobs.ashbyhq.com/acme/<posting id>   # or a posting link
 uv run job-hunter apply 12 --no-model           # leave free-text questions blank
-uv run job-hunter apply 12 --rebuild            # replace the job's draft packet
-uv run job-hunter applications                  # list packets and their files
-uv run job-hunter approve-application 3         # mark it ready for you to submit by hand
-uv run job-hunter mark-submitted 3              # record that you submitted it yourself
+uv run job-hunter apply 12 --rebuild            # replace the job's packet if it still needs review
 ```
+
+The command only builds packets. Reviewing, editing, approving and marking them submitted happen
+on the dashboard's **Applications** page (`job-hunter serve`).
 
 First copy `applicant.example.yaml` to `data/applicant.yaml` (git-ignored) and fill it in: name,
 email, phone, location, links, where you may work and whether you need sponsorship, notice period,
 start date, salary expectation, how you usually find jobs, the resume file to upload for each
 resume profile, and your own answers to other recurring questions (`answers`, matched on words in
-the question). It has no place for gender, race, veteran status, disability or similar, and the
-program refuses a file that has them.
+the question). Two optional sections cover sensitive questions:
+
+- `demographics`: your own answers to voluntary self-identification questions (gender, race,
+  ethnicity, Hispanic or Latino, veteran status, disability, pronouns, sexual orientation, LGBTQ+).
+  Only what you write is used, matched to the form option that says the same thing ("Male" picks
+  "Male" or "Man"); anything you leave blank is left blank on the form, and nothing is inferred
+  from anything else. Demographic keys anywhere else in the file are refused.
+- `consents.agree_to_all`: when true, agreements, acknowledgements and consents (arbitration,
+  "I certify", privacy notices, AI notetakers) get their agreeing option ticked. Each one is still
+  flagged, so approving needs the "I've checked these" tick, and you should read them on the form.
 
 Each field is settled by the first of these that applies:
 
 | Step | Fields | Source shown |
 |---|---|---|
-| Voluntary and demographic questions (gender, race, veteran status, disability, pronouns, any EEO survey) | always left blank and marked for you, even when the form calls them required | blank: needs you |
-| Agreements and consents (arbitration, "I certify", privacy, AI notetakers) | left for you to read and agree to | blank: needs you |
+| Voluntary and demographic questions (gender, race, veteran status, disability, pronouns, any EEO survey) | from your `demographics` section only; otherwise left blank and marked for you, even when the form calls them required | your profile, or blank: needs you |
+| Agreements and consents (arbitration, "I certify", privacy, AI notetakers) | ticked only with `consents.agree_to_all`, and flagged; otherwise left for you | your profile, or blank: needs you |
+| Cover letters, as an upload or a text box | only from `attachments.cover_letter_for_job`, which has none yet (the documents step on the dashboard branch will provide them); the model never writes one | blank: needs you |
 | Your own `answers` in applicant.yaml | matched on the label | your profile |
-| Standard fields: name, email, phone, links, location, current company, resume file | from applicant.yaml; the resume is the file for the resume profile chosen for this job (`resumes` in config.yaml) | your profile |
+| Standard fields: name, email, phone, links, location, current company, resume file | from applicant.yaml; the resume file comes from `attachments.resume_file_for_job`: the file listed for the resume profile chosen for this job, else that profile's text file with a warning | your profile |
 | Work authorization, sponsorship, notice period, start date, salary, how you heard | rules over applicant.yaml; the country is the one the question names, else the job's location; a country you have not listed is left blank | a rule |
 | Free-text questions ("Why do you want to work here?", "Tell us about...") | drafted by `llm.draft_model` from the job's resume and the posting only | drafted by the model |
 | Anything else | left blank; marked for you when the form requires it | blank: needs you |
@@ -250,13 +259,18 @@ and stock wording, placeholders and answers over the form's word limit are flagg
 question asks for something your resume does not hold (quota figures, a puzzle, preferences), the
 model is told to leave it, and it is marked for you instead.
 
-The packet is stored twice, like a draft email: a row in the database and a YAML file in
-`data/applications/`. Edit the `answer:` lines in the file or on the dashboard's **Applications**
-page, which shows every field with its answer, source, note, warnings and resume evidence, and links
-to the real form. A choice must be one of the form's options. Approving only marks the packet
-ready for you to submit by hand; a packet with warnings or fields left for you needs
-`--checked` (or the tick box). Answers to demographic and consent questions are never stored, even
-if typed into the file.
+The packet is stored in the database, and a read-only copy goes to `data/applications/` for your
+records (rewritten on every change; edits to it are not read back). Review it on the dashboard:
+
+- **Applications** lists packets in three groups: needs review, ready to submit, and submitted by
+  hand (rejected ones below), with links to each job and to the real form.
+- A packet's page shows every field with its answer, where it came from, notes, warnings and the
+  resume passages behind a drafted answer, and the resume file to attach. Edit any of them in
+  place and save; a choice must be one of the form's options. Approve marks it ready for you to
+  submit by hand; a packet with warnings or fields left for you needs the "I've checked these"
+  tick. Reject discards it.
+- Once you have submitted the real form yourself, "I submitted it by hand" records the date. The
+  overview counts applications submitted by hand, and a job's page links to its packet.
 
 ### What each board gives
 
@@ -266,9 +280,15 @@ if typed into the file.
 | Greenhouse | The board API, `boards-api.greenhouse.io/v1/boards/<slug>/jobs/<id>?questions=true` | `questions` (one question can have two inputs: upload or paste the resume), `location_questions`, `compliance` (US EEO), `demographic_questions` (a newer survey that some boards mark required but that always offers "I don't wish to answer"), `data_compliance` (GDPR consent). Yes/No questions are selects with values 1 and 0. EU boards (`boards.eu.greenhouse.io`) are not handled yet. |
 | Lever | The posting's apply page, `jobs.lever.co/<slug>/<id>/apply`, read as HTML with one plain request (the postings API has no questions) | Standard inputs (`name`, `email`, `phone`, `location`, `org`, `urls[...]`, `resume`), custom questions in "cards" whose definition is JSON in a hidden input, and a voluntary EEO block on US postings. The page format is not an API and can change; the packet says so. The page has an hCaptcha on its submit button, which nothing here touches. |
 
-Run live (2026-12-14): Ashby packets for Linear and OpenAI postings, and the form reads above for
-all three boards, with made-up applicant data. Not run live: approving or editing a packet built
-from your own profile; the dashboard page was exercised in tests.
+Run live (2026-12-14), with made-up applicant data: packets for Ashby postings at Linear and
+OpenAI and a Greenhouse posting at Discord, and the form reads above for all three boards. The
+dashboard pages were checked in a browser against that data. Not run live: a packet built from
+your own profile.
+
+Where the document store plugs in: `src/job_hunter/applying/attachments.py` holds
+`resume_file_for_job` and `cover_letter_for_job`, the only two places a packet asks for
+documents. When the `documents` module (resume PDFs, approved cover letters) is merged, they can
+call it.
 
 ### Later: filling the real form in a browser (not built)
 

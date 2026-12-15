@@ -1,8 +1,10 @@
 """The applicant profile: standard answers the user writes once, in data/applicant.yaml.
 
-Every answer the filler gives without the model comes from this file. It holds no demographic
-answers (gender, race, veteran status, disability) and none are read from it: those questions are
-always left for the user.
+Every answer the filler gives without the model comes from this file. Voluntary demographic
+questions (gender, race, veteran status, disability) are answered only from the optional
+`demographics` section, which holds the user's own answers; a question it does not cover is left
+blank, and nothing is guessed. Agreements and consents are ticked only if the user sets
+`consents.agree_to_all`, and each one is still flagged for them to read.
 """
 
 from __future__ import annotations
@@ -41,6 +43,30 @@ class CustomAnswer(BaseModel):
     note: str = ""
 
 
+class Demographics(BaseModel):
+    """The user's own answers to voluntary self-identification questions. Blank means "leave it blank".
+
+    Written by the user, never inferred: a question about something not given here (for example
+    pronouns or sexual orientation) is left for them on the form.
+    """
+
+    gender: str = ""              # as you would pick it, e.g. "Male", "Female", "Non-binary"
+    race: str = ""                # e.g. "White", "Asian", "Black or African American"
+    hispanic_or_latino: str = ""  # "Yes" or "No"
+    ethnicity: str = ""           # free description, for text questions and wider option lists
+    veteran: str = ""             # e.g. "I am not a protected veteran"
+    disability: str = ""          # "Yes" or "No"
+    pronouns: str = ""
+    sexual_orientation: str = ""
+    lgbtq: str = ""               # "Yes", "No" or a decline option's wording
+
+
+class Consents(BaseModel):
+    # True: tick the agreeing option on agreements, acknowledgements and consents (arbitration,
+    # "I certify", privacy notices, AI notetakers). Each is still listed for you to read first.
+    agree_to_all: bool = False
+
+
 class Applicant(BaseModel):
     name: str = ""
     first_name: str = ""
@@ -64,6 +90,8 @@ class Applicant(BaseModel):
     # when the job's profile has none.
     resume_files: dict[str, str] = Field(default_factory=dict)
     answers: list[CustomAnswer] = Field(default_factory=list)
+    demographics: Demographics = Field(default_factory=Demographics)
+    consents: Consents = Field(default_factory=Consents)
 
     def full_name(self) -> str:
         return self.name or " ".join(p for p in (self.first_name, self.last_name) if p)
@@ -81,8 +109,8 @@ class Applicant(BaseModel):
         return self.resume_files.get(profile_name) or self.resume_files.get("default", "")
 
 
-# Keys that must never appear: the filler does not answer these questions, so the file should not
-# hold them either.
+# Demographic answers belong under `demographics`, nowhere else, so a stray top-level key cannot be
+# picked up by some other rule by accident.
 FORBIDDEN_KEYS = re.compile(r"gender|race|ethnic|veteran|disabilit|sexual|orientation|pronoun|religio|birth", re.I)
 
 
@@ -98,8 +126,8 @@ def load_applicant(path: str | Path = DEFAULT_PATH) -> Applicant:
     banned = [key for key in data if FORBIDDEN_KEYS.search(str(key))]
     if banned:
         raise ValueError(
-            f"{path} has demographic keys ({', '.join(banned)}). Remove them: those questions are always "
-            "left for you to answer on the form."
+            f"{path} has demographic keys at the top level ({', '.join(banned)}). Put your answers under "
+            "`demographics:` instead (see applicant.example.yaml)."
         )
     try:
         return Applicant.model_validate(data)

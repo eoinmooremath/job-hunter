@@ -3,9 +3,13 @@
 Each field is settled by the first step that applies, in this order:
 
 1. Voluntary survey and demographic questions (gender, race, veteran status, disability, ...):
-   always left blank for the user, whatever the profile says.
+   answered only from the user's own `demographics` section in applicant.yaml, matched to the
+   option that says the same thing; anything it does not cover is left blank. Never inferred.
 2. Legal acknowledgements and consents (arbitration, "I certify", privacy, AI notetakers):
-   left for the user, who has to read and agree to them personally.
+   left for the user, unless they set `consents.agree_to_all`; then the agreeing option is ticked
+   and each one is still flagged for them to read.
+   Cover letters, as an upload or a text box, come only from attachments.cover_letter_for_job
+   (none yet): the model never writes one.
 3. The user's own answers (`answers` in data/applicant.yaml), matched on the label.
 4. Standard fields (name, email, phone, links, location, resume) from the profile.
 5. Rules for common questions (work authorization, sponsorship, notice period, start date,
@@ -29,6 +33,7 @@ from pydantic import BaseModel, Field
 from ..drafting import STOCK_PHRASES
 from ..llm import Backend
 from ..text import plain_words, quoted_in
+from .attachments import Attachment
 from .forms import FormField
 from .profile import Applicant
 
@@ -47,8 +52,8 @@ class Answer(BaseModel):
     note: str = ""                # why this answer, or why it is blank
     warnings: list[str] = Field(default_factory=list)
     evidence: list[str] = Field(default_factory=list)  # resume passages a drafted answer rests on
-    # "voluntary" (demographic or EEO) or "consent" (an agreement): kept blank for the user to answer on
-    # the real form. Edits to these fields are ignored, so the packet never holds an answer to them.
+    # "voluntary" (demographic or EEO) or "consent" (an agreement): a sensitive question, answered only
+    # from the user's own settings and always shown to them as such.
     reserved: str = ""
 
     def is_blank(self) -> bool:
@@ -273,14 +278,44 @@ class AnswerWriter:
 # ---- the filler -----------------------------------------------------------------------------------
 
 
+def demographic_topic(field: FormField) -> str:
+    """Which of the user's `demographics` answers a voluntary question asks for, or "" for none."""
+    label = field.label.lower()
+    for pattern, topic in (
+        (r"pronoun", "pronouns"), (r"veteran", "veteran"), (r"disabilit", "disability"),
+        (r"lgbt|transgender", "lgbtq"), (r"sexual|orientation", "sexual_orientation"),
+        (r"hispanic|latin[oaex]", "hispanic_or_latino"), (r"\brace\b|racial|ethnic", "race"),
+        (r"gender|\bsex\b", "gender"),
+    ):
+        if re.search(pattern, label):
+            if topic == "hispanic_or_latino" and re.search(r"\brace\b|racial", label):
+                return "race"  # "Race (including Hispanic or Latino)"
+            return topic
+    return ""
+
+
+SYNONYMS = {"male": ["Male", "Man"], "man": ["Man", "Male"], "female": ["Female", "Woman"],
+            "woman": ["Woman", "Female"]}
+AGREEING = re.compile(r"^(yes|i agree|i acknowledge|i accept|i consent|i confirm|i certify|i have read|i understand|"
+                      r"agree|accept|acknowledged?|opt[- ]in|confirm)", re.I)
+DISAGREEING = re.compile(r"^(no\b|i do not|i don't|i decline|decline|opt[- ]out|disagree)", re.I)
+
+
 class Filler:
     def __init__(self, applicant: Applicant, job: Mapping, resume: str = "", resume_profile: str = "default",
-                 writer: AnswerWriter | None = None):
+                 writer: AnswerWriter | None = None, resume_file: Attachment | None = None,
+                 cover_letter: Attachment | None = None):
+        """`resume_file` and `cover_letter` come from attachments.py; with no resume_file given, the
+        file listed in applicant.yaml for `resume_profile` is used."""
         self.me = applicant
         self.job = job
         self.resume = resume
         self.resume_profile = resume_profile
         self.writer = writer
+        self.resume_file = resume_file or Attachment(
+            path=applicant.resume_file(resume_profile),
+            note=f"the file listed for the {resume_profile} resume in applicant.yaml")
+        self.cover_letter = cover_letter
         self.country = job_country(job["location"] or "")
 
     # Each step returns an Answer, or None to let the next step try.
@@ -289,18 +324,75 @@ class Filler:
         text = f"{field.label} {field.description}"
         if field.voluntary or DEMOGRAPHIC.search(field.label) or (DEMOGRAPHIC.search(field.description)
                                                                    and field.kind in ("select", "multi_select")):
-            return Answer(field=field, needs_you=True, reserved="voluntary",
-                          note="Voluntary or demographic question: never answered for you. Answer or decline it "
-                               "yourself on the form." + (" The form marks it required; it offers a way to decline."
-                                                          if field.required else ""))
+            return self._demographic(field)
         if CONSENT.search(text) and field.kind != "file":
-            return Answer(field=field, needs_you=True, reserved="consent",
-                          note="An agreement or consent: read it on the form and decide yourself.")
+            return self._consent(field)
+        if field.system == "cover_letter" or _has(r"cover(ing)? letter|motivation letter", field.label):
+            return self._cover_letter(field)
         for step in (self._custom, self._standard, self._rules, self._drafted):
             answer = step(field)
             if answer is not None:
                 return answer
         return self._blank(field)
+
+    def _demographic(self, field: FormField) -> Answer:
+        topic = demographic_topic(field)
+        mine = getattr(self.me.demographics, topic, "") if topic else ""
+        if topic == "race" and not mine:
+            mine = self.me.demographics.ethnicity
+        if not mine:
+            note = ("Voluntary question. Your `demographics` in applicant.yaml do not answer it, so it is left "
+                    "for you: answer or decline it on the form.")
+            if field.required:
+                note += " The form marks it required; it offers a way to decline."
+            return Answer(field=field, needs_you=True, reserved="voluntary", note=note)
+        note = f"Voluntary question, answered from your own `demographics: {topic}` in applicant.yaml."
+        if field.kind in ("select", "multi_select", "boolean") and (field.options or field.kind == "boolean"):
+            candidates = SYNONYMS.get(mine.strip().lower(), [mine])
+            if topic == "race" and self.me.demographics.ethnicity and mine != self.me.demographics.ethnicity:
+                candidates = candidates + [self.me.demographics.ethnicity]
+            choice = next((c for c in (choose_option(field, x) for x in candidates) if c), None)
+            if choice is None and mine.strip().lower() not in ("yes", "no"):
+                choice = choose_from_list(field, candidates)
+            if choice is None:
+                return Answer(field=field, needs_you=True, reserved="voluntary",
+                              note=f'Voluntary question. Your answer ("{mine}") is not one of the options, so it is '
+                                   "left for you.")
+            return Answer(field=field, value=[choice] if field.kind == "multi_select" else choice, source="profile",
+                          reserved="voluntary", note=note)
+        return Answer(field=field, value=mine, source="profile", reserved="voluntary", note=note)
+
+    def _consent(self, field: FormField) -> Answer:
+        if not self.me.consents.agree_to_all:
+            return Answer(field=field, needs_you=True, reserved="consent",
+                          note="An agreement or consent: read it on the form and decide yourself (or set "
+                               "consents.agree_to_all in applicant.yaml).")
+        choice = None
+        if field.kind == "boolean" and not field.options:
+            choice = "Yes"
+        elif field.options:
+            agreeing = [o.label for o in field.options if AGREEING.search(o.label.strip())
+                        and not DISAGREEING.search(o.label.strip())]
+            if not agreeing and len(field.options) == 1 and not DISAGREEING.search(field.options[0].label):
+                agreeing = [field.options[0].label]  # a single box to tick
+            choice = agreeing[0] if agreeing else None
+        if choice is None:
+            return Answer(field=field, needs_you=True, reserved="consent",
+                          note="An agreement or consent you said to accept, but no option clearly agrees (or it "
+                               "asks for typed text): answer it yourself on the form.")
+        return Answer(field=field, value=[choice] if field.kind == "multi_select" else choice, source="profile",
+                      reserved="consent", note="Agreed because consents.agree_to_all is set in applicant.yaml.",
+                      warnings=["An agreement ticked for you: read it on the real form before you submit."])
+
+    def _cover_letter(self, field: FormField) -> Answer:
+        letter = self.cover_letter
+        if letter is not None:
+            value = letter.path if field.kind == "file" else letter.text
+            if value:
+                return Answer(field=field, value=value, source="profile", note=f"The cover letter: {letter.note}.",
+                              warnings=[letter.warning] if letter.warning else [])
+        return self._blank(field, "A cover letter: none is prepared for this job, and the model does not write "
+                                  "them. Write or attach one yourself.")
 
     def _blank(self, field: FormField, note: str = "") -> Answer:
         if not note:
@@ -342,13 +434,14 @@ class Filler:
         me, label = self.me, field.label.lower()
         if field.kind == "file":
             if field.system == "resume" or _has(r"\b(resume|résumé|cv)\b", label):
-                path = me.resume_file(self.resume_profile)
-                if not path:
+                attachment = self.resume_file
+                if not attachment.path:
                     return self._blank(field, f"No resume file for the {self.resume_profile} resume in "
                                               "applicant.yaml (resume_files).")
-                return Answer(field=field, value=path, source="profile",
-                              note=f"Upload this file: the {self.resume_profile} resume, chosen for this job.")
-            return self._blank(field, "A file to upload (for example a cover letter); none is prepared.")
+                return Answer(field=field, value=attachment.path, source="profile",
+                              warnings=[attachment.warning] if attachment.warning else [],
+                              note=f"Upload this file: {attachment.note}, the resume chosen for this job.")
+            return self._blank(field, "A file to upload; none is prepared.")
         if field.kind not in ("text", "email", "phone", "url", "location"):
             return None
         system = field.system
@@ -470,7 +563,7 @@ class Filler:
         question = label.endswith("?") or bool(QUESTION_START.search(label)) or bool(QUESTION_START.search(field.description))
         if field.kind == "text":
             return question and len(label) > 25
-        return question or _has(r"cover letter", label)
+        return question
 
     def _drafted(self, field: FormField) -> Answer | None:
         if not self.wants_drafting(field):
