@@ -9,7 +9,7 @@ Each field is settled by the first step that applies, in this order:
    left for the user, unless they set `consents.agree_to_all`; then the agreeing option is ticked
    and each one is still flagged for them to read.
    Cover letters, as an upload or a text box, come only from attachments.cover_letter_for_job
-   (none yet): the model never writes one.
+   (the job's approved letter from the document store): the model here never writes one.
 3. The user's own answers (`answers` in data/applicant.yaml), matched on the label.
 4. Standard fields (name, email, phone, links, location, resume) from the profile.
 5. Rules for common questions (work authorization, sponsorship, notice period, start date,
@@ -393,6 +393,8 @@ class Filler:
             if value:
                 return Answer(field=field, value=value, source="profile", note=f"The cover letter: {letter.note}.",
                               warnings=[letter.warning] if letter.warning else [])
+            if letter.warning:
+                return self._blank(field, letter.warning)
         return self._blank(field, "A cover letter: none is prepared for this job, and the model does not write "
                                   "them. Write or attach one yourself.")
 

@@ -148,7 +148,7 @@ def build_packet(db: Database, config: Config, applicant: Applicant, job_id: int
     resume = profile.read()
     resume_file = resume_file_for_job(config, applicant, job, profile)
     filler = Filler(applicant, job, resume, profile.name, writer, resume_file=resume_file,
-                    cover_letter=cover_letter_for_job(config, job))
+                    cover_letter=cover_letter_for_job(config, job, db, applicant))
     answers = fill_form(form.fields, filler)
     packet = Packet(
         job_id=job_id, company=job["company"], job_title=job["title"], ats=form.ats,

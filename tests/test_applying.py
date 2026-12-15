@@ -456,14 +456,49 @@ def test_cover_letters_come_only_from_the_attachment_seam():
     assert with_letter.fill(upload).value == "letters/acme.pdf"
 
 
-def test_resume_file_seam_falls_back_to_the_chosen_resume(setup):
+def test_resume_file_seam_falls_back_to_the_chosen_resume(setup, tmp_path):
     from job_hunter.applying.attachments import resume_file_for_job
 
     db, config, me, job_id = setup
     profile = config.pick_resume("Senior / Staff Fullstack Engineer")
     assert resume_file_for_job(config, me, db.job(job_id), profile).path.endswith("resume.pdf")
-    bare = resume_file_for_job(config, applicant(resume_files={}), db.job(job_id), profile)
-    assert bare.path == str(RESUME_PATH) and "PDF" in bare.warning
+    # Nothing listed in applicant.yaml and no PDF of your own: the Markdown is made into a PDF.
+    made = resume_file_for_job(config, applicant(resume_files={}), db.job(job_id), profile)
+    assert made.path.endswith("Alex Example - Resume.pdf") and Path(made.path).read_bytes().startswith(b"%PDF")
+    assert "data" in Path(made.path).parts and "made into a PDF" in made.note and made.warning
+    # A PDF you made next to the resume's Markdown is used as it is.
+    md = tmp_path / "eng.md"
+    md.write_text(RESUME, encoding="utf-8")
+    (tmp_path / "eng.pdf").write_bytes(b"%PDF-1.4 my own")
+    own = resume_file_for_job(config, applicant(resume_files={}), db.job(job_id), ResumeProfile(name="eng", path=str(md)))
+    assert own.path == str(tmp_path / "eng.pdf") and not own.warning
+    # No text to make one from: the text path, with a warning.
+    gone = ResumeProfile(name="eng", path=str(tmp_path / "missing.md"))
+    bare = resume_file_for_job(config, applicant(resume_files={}), db.job(job_id), gone)
+    assert bare.path == str(tmp_path / "missing.md") and "PDF" in bare.warning
+
+
+def test_cover_letter_seam_uses_only_an_approved_letter(setup):
+    from job_hunter import documents
+    from job_hunter.applying.attachments import cover_letter_for_job
+
+    db, config, me, job_id = setup
+    job_row = db.job(job_id)
+    assert cover_letter_for_job(config, job_row, db, me) is None  # no letter at all
+    letter = "# Alex Example\n\n10 December 2026\n\nDear Linear Hiring Team,\n\nI build tools.\n\nSincerely,\n\nAlex Example\n"
+    doc_id = documents.create(db, "cover_letter", "Linear letter", letter, job_id=job_id)
+    pending = cover_letter_for_job(config, job_row, db, me)
+    assert not pending.path and not pending.text and "not approved" in pending.warning
+    upload = FormField(key="cover_letter", label="Cover Letter", kind="file", system="cover_letter", required=True)
+    left = Filler(me, job_row, RESUME, "eng", cover_letter=pending).fill(upload)
+    assert left.is_blank() and left.needs_you and "not approved" in left.note
+    documents.approve(db, doc_id)
+    ready = cover_letter_for_job(config, job_row, db, me)
+    assert ready.path.endswith("Alex Example - Cover letter.pdf") and Path(ready.path).read_bytes().startswith(b"%PDF")
+    assert ready.text.startswith("Dear Linear Hiring Team,") and "# Alex" not in ready.text
+    _, packet = build(setup)
+    cover = by_label(packet.answers, "Cover letter")
+    assert cover.value and cover.source == "profile" and "Linear letter" in cover.note
 
 
 def test_dashboard_review_page_edit_and_approve(setup):

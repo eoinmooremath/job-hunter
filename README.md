@@ -309,9 +309,9 @@ Each field is settled by the first of these that applies:
 |---|---|---|
 | Voluntary and demographic questions (gender, race, veteran status, disability, pronouns, any EEO survey) | from your `demographics` section only; otherwise left blank and marked for you, even when the form calls them required | your profile, or blank: needs you |
 | Agreements and consents (arbitration, "I certify", privacy, AI notetakers) | ticked only with `consents.agree_to_all`, and flagged; otherwise left for you | your profile, or blank: needs you |
-| Cover letters, as an upload or a text box | only from `attachments.cover_letter_for_job`, which has none yet (the documents step on the dashboard branch will provide them); the model never writes one | blank: needs you |
+| Cover letters, as an upload or a text box | the job's newest approved cover letter from Resumes & letters: a PDF for an upload, the letter from "Dear" on for a text box. A letter not yet approved is not used, and the field says so; the packet's model never writes one | your profile, or blank: needs you |
 | Your own `answers` in applicant.yaml | matched on the label | your profile |
-| Standard fields: name, email, phone, links, location, current company, resume file | from applicant.yaml; the resume file comes from `attachments.resume_file_for_job`: the file listed for the resume profile chosen for this job, else that profile's text file with a warning | your profile |
+| Standard fields: name, email, phone, links, location, current company, resume file | from applicant.yaml; the resume file is, in order: the file listed in applicant.yaml for the resume chosen for this job, your own PDF next to that resume's Markdown, or the Markdown made into a PDF (flagged so you open it first) | your profile |
 | Work authorization, sponsorship, notice period, start date, salary, how you heard | rules over applicant.yaml; the country is the one the question names, else the job's location; a country you have not listed is left blank | a rule |
 | Free-text questions ("Why do you want to work here?", "Tell us about...") | drafted by `llm.draft_model` from the job's resume and the posting only | drafted by the model |
 | Anything else | left blank; marked for you when the form requires it | blank: needs you |
@@ -352,10 +352,11 @@ Scientist form it drafted one answer from the resume, which the checks flagged b
 evidence passages. Expect several minutes per answer when the model does not fit in GPU memory.
 Not run live: a packet built from your own profile.
 
-Where the document store plugs in: `src/job_hunter/applying/attachments.py` holds
-`resume_file_for_job` and `cover_letter_for_job`, the only two places a packet asks for
-documents. When the `documents` module (resume PDFs, approved cover letters) is merged, they can
-call it.
+Documents come from the same store as email attachments: `src/job_hunter/applying/attachments.py`
+(`resume_file_for_job`, `cover_letter_for_job`) is the only place a packet asks for them. PDFs it
+makes go to `data/applications/files/<job>/`, named "<Your Name> - Resume.pdf" and
+"<Your Name> - Cover letter.pdf". Approve a job's cover letter before building its packet, or
+rebuild the packet after (`job-hunter apply <id> --rebuild`).
 
 ### Later: filling the real form in a browser (not built)
 
