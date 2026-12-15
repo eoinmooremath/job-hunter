@@ -19,6 +19,11 @@ resume_path: data/master_resume.md
 #     title: Data Scientist
 #     match_titles: []
 
+# Your skills: your own levels and years, each linked to the resume lines that show it (see the
+# README, "The skills list"). When this file exists, fit is scored from it; otherwise from
+# quotes of your resume. `job-hunter skills` checks every link.
+skills_path: data/skills.yaml
+
 # Keyword searches, used by the JSearch and LinkedIn sources.
 searches:
   - keywords: "data scientist"

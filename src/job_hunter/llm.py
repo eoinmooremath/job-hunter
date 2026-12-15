@@ -341,7 +341,7 @@ class Analyst:
         if self.skills:
             system = f"{SKILLS_SYSTEM}\n\n<skills>\n{describe_skills(self.skills)}\n</skills>"
             answer = self.backend.ask(self.fit_model, system, user, SkillMatches)
-            return fit.check_with_skills(facts, answer, self.skills)
+            return fit.check_with_skills(facts, answer, self.skills, resume)
         system = f"{FIT_SYSTEM}\n\n<resume>\n{resume.strip()}\n</resume>"
         answer = self.backend.ask(self.fit_model, system, user, FitJudgements)
         return fit.check_requirements(facts, answer, resume)
