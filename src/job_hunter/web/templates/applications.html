@@ -20,7 +20,7 @@
     {% set a = r.row %}{% set p = r.packet %}
     <tr>
       <td><a href="/applications/{{ a.id }}">{{ a.id }}</a></td>
-      <td>{{ a.company }} · <a href="/applications/{{ a.id }}">{{ a.job_title }}</a>
+      <td>{{ a.company }} · <a href="/applications/{{ a.id }}">{{ a.job_title }}</a> {{ posting_link(a.job_url, 'posting') }}
         <span class="muted small">(<a href="/jobs/{{ a.job_id }}">job {{ a.job_id }}</a>)</span></td>
       <td>{{ a.ats }}</td>
       <td class="num">{{ p.answers|length if p else '' }}</td>

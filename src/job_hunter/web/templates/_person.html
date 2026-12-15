@@ -1,0 +1,20 @@
+{# Who a contact is, as links: used on the review queue and the lead brief page. #}
+{% macro panel(p, contact, show_brief_link=True) -%}
+<div class="person">
+  <div class="person-links">
+    {% if p.linkedin %}<a class="pill" href="{{ p.linkedin }}" target="_blank" rel="noopener noreferrer">LinkedIn &#8599;</a>
+    {% else %}<span class="pill muted">no LinkedIn found</span>{% endif %}
+    {% if p.posting %}<a class="pill" href="{{ p.posting }}" target="_blank" rel="noopener noreferrer">Job posting &#8599;</a>{% endif %}
+    {% if p.website %}<a class="pill" href="{{ p.website }}" target="_blank" rel="noopener noreferrer">Company site &#8599;</a>{% endif %}
+    {% if p.brief and show_brief_link %}<a class="pill strong" href="/leads/{{ p.brief.contact_id }}">Lead brief</a>
+    {% elif not p.brief %}<span class="pill muted">no lead brief yet</span>{% endif %}
+  </div>
+  {% if p.why %}<div class="small"><span class="muted">Why picked{% if p.found_via %} ({{ p.found_via.replace('_', ' ') }}){% endif %}:</span> {{ p.why }}</div>{% endif %}
+  {% if p.brief and p.brief.summary %}<div class="small"><span class="muted">From the brief{% if p.brief.identity %}, identity {{ p.brief.identity }}{% endif %}:</span> {{ p.brief.summary }}</div>{% endif %}
+  {% if p.sources %}
+  <details class="small"><summary>Other pages about them ({{ p.sources|length }})</summary>
+    <ul>{% for s in p.sources %}<li><a href="{{ s.url }}" target="_blank" rel="noopener noreferrer">{{ s.label }}</a></li>{% endfor %}</ul>
+  </details>
+  {% endif %}
+</div>
+{%- endmacro %}

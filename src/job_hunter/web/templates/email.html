@@ -8,7 +8,7 @@
 <p class="meta">
   To <b>{{ row.contact_name }}</b> &lt;{{ row.to_email }}&gt;
   <span class="badge role-{{ row.contact_role }}">{{ ROLE_LABELS.get(row.contact_role, row.contact_role) }}</span>
-  · {{ row.company }} · <a href="/jobs/{{ row.job_id }}">{{ row.job_title }}</a>
+  · {{ row.company }} · <a href="/jobs/{{ row.job_id }}">{{ row.job_title }}</a> {{ posting_link(row.job_url) }}
   · {{ row.variant }} · {{ row.resume or 'default' }} resume
 </p>
 <p class="meta muted">

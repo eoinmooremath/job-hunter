@@ -7,6 +7,7 @@ so the CLI can run alongside it.
 from __future__ import annotations
 
 import os
+import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import csv
@@ -24,6 +25,7 @@ from fastapi.templating import Jinja2Templates
 from markupsafe import Markup
 
 from .. import documents, drafting, gmail
+from ..config import LAYOUTS, OutreachSettings, SenderSettings
 from ..applying import packets
 from ..applying.fill import SOURCE_LABELS
 from ..db import OUTCOMES, Database
@@ -106,6 +108,15 @@ def safe_url(value: str | None) -> str:
     return value if value.lower().startswith(("http://", "https://")) else ""
 
 
+def posting_link(url: str | None, label: str = "Job posting") -> Markup:
+    """A link out to the real posting, opened in a new tab; nothing for a missing or odd URL."""
+    href = safe_url(url)
+    if not href:
+        return Markup("")
+    return Markup('<a class="posting-link" href="{}" target="_blank" rel="noopener noreferrer">{} &#8599;</a>').format(
+        href, label)
+
+
 def fit_class(score) -> str:
     if score is None:
         return "muted"
@@ -148,7 +159,7 @@ def create_app(db_path: str | Path, config_path: str | Path = "config.yaml", raw
     templates = Jinja2Templates(directory=HERE / "templates")
     templates.env.filters["local"] = local_time
     templates.env.filters["safe_url"] = safe_url
-    templates.env.globals.update(fit_class=fit_class, rate=rate, ROLE_LABELS=ROLE_LABELS,
+    templates.env.globals.update(fit_class=fit_class, rate=rate, ROLE_LABELS=ROLE_LABELS, posting_link=posting_link,
                                  OUTCOME_LABELS=OUTCOME_LABELS, OUTCOMES=OUTCOMES, ROLES=ROLES, VARIANTS=VARIANTS,
                                  banner=banner, asset_version=asset_version())
     now = clock or local_now
@@ -254,6 +265,40 @@ def create_app(db_path: str | Path, config_path: str | Path = "config.yaml", raw
         )
         return templates.TemplateResponse(request, name, context)
 
+    def person_view(db: Database, contact, job) -> dict:
+        """Everything we hold on one person, as links: LinkedIn, their company's site, the posting,
+        and the sources of their lead brief if one was written."""
+        from .. import leads
+
+        view = {"linkedin": safe_url(contact["linkedin_url"]) if contact is not None else "",
+                "website": f"https://{job['company_domain']}" if job is not None and job["company_domain"] else "",
+                "posting": safe_url((job["url"] or job["apply_url"]) if job is not None else ""),
+                "why": contact["rank_reason"] if contact is not None else "",
+                "found_via": contact["found_via"] if contact is not None else "",
+                "brief": None, "sources": []}
+        if contact is None:
+            return view
+        path = leads.find_brief_file(leads.leads_dir_for(db_path), contact["id"])
+        if path is None:
+            return view
+        try:
+            brief = leads.read_brief(path)
+        except (OSError, ValueError):
+            return view
+        summary = next((line.strip() for line in path.read_text(encoding="utf-8").split("\n---", 2)[-1].splitlines()
+                        if line.strip() and not line.startswith(("#", "---"))), "")
+        view["brief"] = {"contact_id": contact["id"], "summary": summary, "identity": brief.meta.get("identity", "")}
+        seen = {view["linkedin"].rstrip("/"), view["website"].rstrip("/"), view["posting"].rstrip("/")}
+        for line in brief.section("Sources").splitlines():
+            match = leads._SOURCE_LINE.match(line)
+            if not match:
+                continue
+            url = safe_url(match.group(2).strip("<>"))
+            label = match.group(3).strip().strip("()") or url
+            if url and url.rstrip("/") not in seen:
+                view["sources"].append({"id": match.group(1), "url": url, "label": label})
+        return view
+
     def email_or_404(db: Database, email_id: int):
         row = db.email(email_id)
         if row is None:
@@ -262,10 +307,8 @@ def create_app(db_path: str | Path, config_path: str | Path = "config.yaml", raw
 
     # ---- overview ---------------------------------------------------------------------
 
-    @app.get("/", response_class=HTMLResponse)
-    def overview(request: Request, db: Database = Depends(get_db)):
-        counts = db.outreach_counts()
-        statuses = db.email_status_counts()
+    def experiment_table(db: Database) -> list[dict]:
+        """Per role (and all roles): each variant's sent, bounced, delivered, replied, callbacks, interviews."""
         results = {(r["role"], r["variant"]): r for r in db.variant_results()}
         table = []
         for role in ROLES + ("all",):
@@ -280,6 +323,13 @@ def create_app(db_path: str | Path, config_path: str | Path = "config.yaml", raw
                               "interviews": sum(r["interviews"] or 0 for r in rows)})
             if role == "all" or any(c["sent"] for c in cells):
                 table.append({"role": role, "cells": cells})
+        return table
+
+    @app.get("/", response_class=HTMLResponse)
+    def overview(request: Request, db: Database = Depends(get_db)):
+        counts = db.outreach_counts()
+        statuses = db.email_status_counts()
+        table = experiment_table(db)
         month_start = now().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
         this_month = {(r["service"], r["action"]): r for r in db.usage_summary(to_utc_iso(month_start))}
         usage = [{"service": r["service"], "action": r["action"], "calls": r["calls"], "credits": r["credits"] or 0,
@@ -319,14 +369,50 @@ def create_app(db_path: str | Path, config_path: str | Path = "config.yaml", raw
                 "ab_svg": charts.interval_chart(rows, list(VARIANTS)), "ab_rows": rows,
                 "ab_verdict": charts.experiment_verdict(late, early), "wilson": charts.wilson}
 
+    # ---- campaign: the A/B test of email versions --------------------------------------
+
+    @app.get("/campaign", response_class=HTMLResponse)
+    def campaign(request: Request, db: Database = Depends(get_db)):
+        raw_outreach = raw().get("outreach")
+        try:
+            outreach = OutreachSettings.model_validate(raw_outreach if isinstance(raw_outreach, Mapping) else {})
+        except ValueError:
+            outreach = OutreachSettings()
+        raw_sender = raw().get("sender")
+        try:
+            sender = SenderSettings.model_validate(raw_sender if isinstance(raw_sender, Mapping) else {})
+        except ValueError:
+            sender = SenderSettings()
+        disclosure = outreach.disclosure.strip()
+        if disclosure and sender.process_url:
+            disclosure += f" The code is at {sender.process_url}"
+        fixed = {"disclosure": disclosure,
+                 "closing": f"{outreach.closing.strip()} {drafting.contact_line(sender)}".strip(),
+                 "opt_out": outreach.opt_out.strip()}
+        by_status: dict[str, dict[str, int]] = {v: {} for v in VARIANTS}
+        for row in db.conn.execute("SELECT variant, status, COUNT(*) AS n FROM emails GROUP BY variant, status"):
+            by_status.setdefault(row["variant"], {})[row["status"]] = row["n"]
+        examples = {}
+        for v in VARIANTS:
+            found = db.conn.execute("SELECT id FROM emails WHERE variant = ? AND status != 'rejected' "
+                                    "ORDER BY id DESC LIMIT 1", (v,)).fetchone()
+            examples[v] = found["id"] if found else None
+        table = experiment_table(db)
+        layouts = {v: [(block, fixed.get(block, "")) for block in LAYOUTS[v]] for v in VARIANTS}
+        return render(request, db, "campaign.html", outreach=outreach, layouts=layouts, by_status=by_status,
+                      examples=examples, table=table, active=set(outreach.variants),
+                      **{k: v for k, v in overview_charts(db, db.outreach_counts(), db.email_status_counts(),
+                                                           table).items() if k.startswith("ab_")})
+
     # ---- jobs -------------------------------------------------------------------------
 
     @app.get("/jobs", response_class=HTMLResponse)
-    def jobs(request: Request, min_score: str = "", status: str = "", db: Database = Depends(get_db)):
+    def jobs(request: Request, min_score: str = "", status: str = "", company: str = "",
+             db: Database = Depends(get_db)):
         score = int(min_score) if min_score.strip().isdigit() else None
-        rows = db.job_rows(min_score=score, status=status or None)
+        rows = db.job_rows(min_score=score, status=status or None, company=company or None)
         return render(request, db, "jobs.html", rows=rows, min_score=min_score, status=status,
-                      statuses=db.job_statuses())
+                      statuses=db.job_statuses(), company=company, companies=db.job_companies())
 
     @app.get("/jobs/{job_id}", response_class=HTMLResponse)
     def job(request: Request, job_id: int, db: Database = Depends(get_db)):
@@ -343,18 +429,42 @@ def create_app(db_path: str | Path, config_path: str | Path = "config.yaml", raw
     # ---- review queue -----------------------------------------------------------------
 
     @app.get("/review", response_class=HTMLResponse)
-    def review(request: Request, db: Database = Depends(get_db)):
+    def review(request: Request, company: str = "", db: Database = Depends(get_db)):
         cards = []
-        for row in db.emails("draft"):
+        drafts = db.emails("draft")
+        companies = sorted({r["company"] for r in drafts}, key=str.lower)
+        company_counts = {name: sum(1 for r in drafts if r["company"] == name) for name in companies}
+        for row in drafts:
+            if company and row["company"] != company:
+                continue
             subject, body, problem = draft_text(row)
             contact = db.conn.execute("SELECT * FROM contacts WHERE id = ?", (row["contact_id"],)).fetchone()
             cards.append({"row": row, "subject": subject, "body": body, "problem": problem, "contact": contact,
+                          "person": person_view(db, contact, db.job(row["job_id"])),
                           "fingerprint": file_fingerprint(row), "attach": attachment_view(db, row),
                           "warnings": read_json_list(row["warnings"]), "evidence": read_json_list(row["evidence"])})
         current = settings()
         return render(request, db, "review.html", cards=cards, resume_options=resume_options(db),
+                      company=company, company_counts=company_counts, total_drafts=len(drafts),
                       cover_options=documents.listing(db, "cover_letter"), waiting=db.approved_unsent(),
                       suggested=picker_value(next_send_slot(current.send_hours, now())), settings=current)
+
+    @app.get("/leads/{contact_id}", response_class=HTMLResponse)
+    def lead_brief(request: Request, contact_id: int, db: Database = Depends(get_db)):
+        from .. import leads
+
+        contact = db.conn.execute("SELECT c.*, j.company, j.title AS job_title FROM contacts c "
+                                  "JOIN jobs j ON j.id = c.job_id WHERE c.id = ?", (contact_id,)).fetchone()
+        if contact is None:
+            raise HTTPException(404, f"No contact with id {contact_id}")
+        path = leads.find_brief_file(leads.leads_dir_for(db_path), contact_id)
+        if path is None:
+            raise HTTPException(404, f"No lead brief for contact {contact_id}")
+        text = path.read_text(encoding="utf-8")
+        body = text.split("\n---", 2)[-1] if text.startswith("---") else text
+        body = re.sub(r"(?<![(\[])(https?://[^\s)<>\]]+)", r"[\1](\1)", body)  # bare links become clickable
+        return render(request, db, "lead.html", contact=contact, brief_html=Markup(documents.to_html(body)),
+                      person=person_view(db, contact, db.job(contact["job_id"])), path=str(path))
 
     @app.post("/emails/{email_id}/decide")
     def decide(email_id: int, action: str = Form(...), subject: str = Form(""), body: str = Form(""),

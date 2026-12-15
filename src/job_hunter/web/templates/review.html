@@ -1,7 +1,20 @@
 {% extends "base.html" %}
+{% import "_person.html" as person_ui %}
 {% block title %}Review queue{% endblock %}
 {% block content %}
-<h1>Review queue <span class="muted small-h">{{ cards|length }} draft{{ '' if cards|length == 1 else 's' }}</span></h1>
+<h1>Review queue <span class="muted small-h">{{ cards|length }} draft{{ '' if cards|length == 1 else 's' }}{% if company %} at {{ company }}, of {{ total_drafts }}{% endif %}</span></h1>
+{% if company_counts|length > 1 or company %}
+<form method="get" action="/review" class="filters">
+  <label>Company
+    <select name="company" onchange="this.form.submit()">
+      <option value="">All companies ({{ total_drafts }})</option>
+      {% for name, n in company_counts.items() %}<option value="{{ name }}" {{ 'selected' if name == company }}>{{ name }} ({{ n }})</option>{% endfor %}
+    </select>
+  </label>
+  <noscript><button type="submit" class="secondary small-btn">Filter</button></noscript>
+  {% if company %}<a href="/review">Clear</a>{% endif %}
+</form>
+{% endif %}
 <p class="hint">Edits are saved to the draft file and the database together. Approving sends nothing: approved
   emails go out only when a send run happens, inside the sending window ({{ settings.send_hours.describe() }}),
   and only if sending is turned on.</p>
@@ -21,6 +34,7 @@
     <div class="muted small">draft #{{ e.id }} · {{ e.variant }} · {{ e.resume or 'default' }} resume · written by {{ e.model }}
       {% if e.file_path %}· <code>{{ e.file_path }}</code>{% endif %}</div>
   </header>
+  {{ person_ui.panel(c.person, c.contact) }}
 
   {% if c.problem %}<div class="flash err">{{ c.problem }}</div>{% endif %}
 
@@ -103,7 +117,7 @@
       <td><a href="/emails/{{ w.id }}">{{ w.id }}</a></td>
       <td>{{ w.contact_name }} <span class="muted">{{ w.to_email }}</span>
         {% if w.do_not_contact %}<span class="badge st-rejected">do not contact</span>{% endif %}</td>
-      <td>{{ w.company }} · {{ w.job_title }}</td>
+      <td>{{ w.company }} · <a href="/jobs/{{ w.job_id }}">{{ w.job_title }}</a> {{ posting_link(w.job_url, 'posting') }}</td>
       <td>{{ w.variant }}</td>
       <td>{{ w.scheduled_at|local if w.scheduled_at else 'next send run' }}</td>
       <td>

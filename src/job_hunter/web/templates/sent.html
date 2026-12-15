@@ -21,7 +21,7 @@
         <span class="badge role-{{ e.contact_role }}">{{ ROLE_LABELS.get(e.contact_role, e.contact_role) }}</span>
         <div class="muted small">{{ e.to_email }}</div></td>
       <td>{{ e.company }}</td>
-      <td><a href="/jobs/{{ e.job_id }}">{{ e.job_title }}</a></td>
+      <td><a href="/jobs/{{ e.job_id }}">{{ e.job_title }}</a> {{ posting_link(e.job_url, 'posting') }}</td>
       <td class="nowrap">{% if e.status == 'failed' %}<span class="badge st-failed">failed</span>
         <div class="err-text small">{{ e.send_error }}</div>{% elif e.status == 'sending' %}<span class="badge st-sending">sending</span>
         <div class="err-text small">interrupted: check your Sent folder</div>{% else %}{{ e.sent_at|local }}{% endif %}</td>

@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+{% block title %}Campaign{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Campaign: the email A/B test</h1>
+</div>
+<p class="hint">Every email has the same five parts. The only thing the test changes is <b>where the paragraph
+  saying the email was drafted by your own pipeline goes</b>: right after the opening (disclosure early) or after
+  the fit paragraph (disclosure late). Each new draft gets the version with fewer emails so far among contacts in
+  the same role, so hiring managers and recruiters are each split evenly.</p>
+
+<div class="variant-grid">
+{% for v in VARIANTS %}
+  <section class="chart-card variant-card">
+    <h2><span class="key {{ 's1' if loop.index0 % 2 == 0 else 's2' }}"></span> {{ v.replace('_', ' ') }}
+      {% if v in active %}<span class="badge st-sent">in use</span>{% else %}<span class="badge st-rejected">off</span>{% endif %}</h2>
+    <ol class="layout">
+      <li class="block-written"><b>Hi &lt;first name&gt;,</b></li>
+      {% for block, text in layouts[v] %}
+      <li class="{{ 'block-disclosure' if block == 'disclosure' else ('block-written' if not text else 'block-fixed') }}">
+        <b>{{ {'opening': 'Opening', 'fit': 'Fit', 'disclosure': 'Disclosure', 'closing': 'Closing', 'opt_out': 'Opt-out'}[block] }}</b>
+        {% if text %}<span class="muted">· same in every email</span><div class="small">{{ text }}</div>
+        {% else %}<span class="muted">· written by the model for each job and person</span>{% endif %}
+      </li>
+      {% endfor %}
+      <li class="block-fixed"><b>Signature</b> <span class="muted">· your name and LinkedIn</span></li>
+    </ol>
+    <table class="plain narrow">
+      <tbody>
+      {% set s = by_status.get(v, {}) %}
+      <tr><td>Drafts to review</td><td class="num">{{ s.get('draft', 0) }}</td></tr>
+      <tr><td>Approved, waiting</td><td class="num">{{ s.get('approved', 0) + s.get('in_drafts', 0) }}</td></tr>
+      <tr><td>Sent</td><td class="num">{{ s.get('sent', 0) }}</td></tr>
+      <tr><td>Rejected</td><td class="num">{{ s.get('rejected', 0) }}</td></tr>
+      </tbody>
+    </table>
+    {% if examples[v] %}<p class="small"><a href="/emails/{{ examples[v] }}">See an example ({{ '#' ~ examples[v] }}) &rarr;</a></p>{% endif %}
+  </section>
+{% endfor %}
+</div>
+
+<section class="chart-card" style="margin-top:16px">
+  <h2>Results</h2>
+  <p class="sub">Reply rate of each version with its 95% interval: the wider the line, the less the data says.
+    Replied counts any answer (a reply found in the inbox or an outcome you set, including "not interested"),
+    out of delivered emails (sent minus bounced). Expect wide intervals until each version has a few dozen sent.</p>
+  <div class="legend">
+    {% for v in VARIANTS %}<span><span class="key {{ 's1' if loop.index0 % 2 == 0 else 's2' }}"></span>{{ v }}</span>{% endfor %}
+  </div>
+  {{ ab_svg }}
+  <p class="verdict">{{ ab_verdict }}</p>
+  <div class="table-scroll"><table class="plain">
+    <thead>
+      <tr><th rowspan="2">Role</th>
+        {% for v in VARIANTS %}<th colspan="4" class="group">{{ v }}</th>{% endfor %}</tr>
+      <tr>{% for v in VARIANTS %}<th class="num">Sent</th><th class="num">Replied</th><th class="num">Callback</th><th class="num">Interview</th>{% endfor %}</tr>
+    </thead>
+    <tbody>
+    {% for line in table %}
+      <tr class="{{ 'total' if line.role == 'all' }}">
+        <td>{{ 'All roles' if line.role == 'all' else ROLE_LABELS.get(line.role, line.role) }}</td>
+        {% for c in line.cells %}
+          <td class="num">{{ c.sent }}{% if c.bounced %} <span class="muted">({{ c.bounced }} bounced)</span>{% endif %}</td>
+          <td class="num">{{ rate(c.replied, c.delivered) }}</td>
+          <td class="num">{{ c.callbacks }}</td>
+          <td class="num">{{ c.interviews }}</td>
+        {% endfor %}
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+</section>
+
+<section class="chart-card" style="margin-top:16px">
+  <h2>Settings</h2>
+  <p class="sub">Read from the <code>outreach:</code> and <code>sender:</code> sections of config.yaml. Change them
+    there; new drafts use the new text, and drafts already written keep theirs.</p>
+  <table class="plain">
+    <tbody>
+      <tr><th>Versions in use</th><td>{{ outreach.variants|join(', ') }}
+        <div class="muted small">List one version under <code>outreach.variants</code> to stop the test and use only it.</div></td></tr>
+      <tr><th>Word limit</th><td>{{ outreach.max_words }} words (longer drafts get a warning)</td></tr>
+      <tr><th>Model temperature</th><td>{{ outreach.temperature }}</td></tr>
+      <tr><th>Disclosure</th><td>{{ outreach.disclosure }}</td></tr>
+      <tr><th>Closing</th><td>{{ outreach.closing }}</td></tr>
+      <tr><th>Opt-out</th><td>{{ outreach.opt_out }}</td></tr>
+    </tbody>
+  </table>
+</section>
+{% endblock %}

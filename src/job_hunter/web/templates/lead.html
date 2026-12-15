@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% import "_person.html" as person_ui %}
+{% block title %}Lead brief: {{ contact.name }}{% endblock %}
+{% block content %}
+<h1>{{ contact.name }} <span class="muted small-h">{{ contact.company }} · <a href="/jobs/{{ contact.job_id }}">{{ contact.job_title }}</a></span></h1>
+{{ person_ui.panel(person, contact, show_brief_link=False) }}
+<p class="hint">Read-only view of <code>{{ path }}</code>. Edit the file itself to change it.</p>
+<article class="doc-preview">{{ brief_html }}</article>
+{% endblock %}

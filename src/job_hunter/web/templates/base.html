@@ -19,7 +19,8 @@
   <div class="group-label">Outreach</div>
   <a href="/review" class="{{ 'on' if page == 'review' }}" title="Review queue">{{ ic.icon('review') }}<span class="label">Review queue</span>
     {% if nav_drafts %}<span class="count">{{ nav_drafts }}</span>{% endif %}</a>
-  <a href="/applications" class="{{ 'on' if page in ('applications', 'application') }}" title="Applications">{{ ic.icon('apply') }}<span class="label">Applications</span>
+  <a href="/campaign" class="{{ 'on' if page == 'campaign' }}" title="Campaign">{{ ic.icon('campaign') }}<span class="label">Campaign</span></a>
+  <a href="/applications"class="{{ 'on' if page in ('applications', 'application') }}" title="Applications">{{ ic.icon('apply') }}<span class="label">Applications</span>
     {% if nav_applications %}<span class="count">{{ nav_applications }}</span>{% endif %}</a>
   <a href="/send" class="{{ 'on' if page == 'send' }}" title="Sending">{{ ic.icon('sending') }}<span class="label">Sending</span>
     {% if nav_due %}<span class="count due">{{ nav_due }} due</span>{% endif %}</a>

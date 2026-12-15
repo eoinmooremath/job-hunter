@@ -381,7 +381,7 @@ class Database:
 
     def contacts(self, job_id: int | None = None) -> list[sqlite3.Row]:
         sql = (
-            "SELECT c.*, j.company, j.title AS job_title FROM contacts c JOIN jobs j ON j.id = c.job_id"
+            "SELECT c.*, j.company, j.title AS job_title, COALESCE(NULLIF(j.url, ''), j.apply_url) AS job_url FROM contacts c JOIN jobs j ON j.id = c.job_id"
         )
         args: tuple = ()
         if job_id is not None:
@@ -407,7 +407,7 @@ class Database:
         """
         marks = ", ".join("?" for _ in statuses)
         sql = (
-            "SELECT c.*, j.company, j.title AS job_title, a.fit_score FROM contacts c "
+            "SELECT c.*, j.company, j.title AS job_title, COALESCE(NULLIF(j.url, ''), j.apply_url) AS job_url, a.fit_score FROM contacts c "
             "JOIN jobs j ON j.id = c.job_id LEFT JOIN job_analysis a ON a.job_id = c.job_id "
             f"WHERE c.email != '' AND c.do_not_contact = 0 AND c.email_status IN ({marks}) "
             "AND NOT EXISTS (SELECT 1 FROM emails e WHERE e.contact_id = c.id) "
@@ -440,13 +440,13 @@ class Database:
     def email(self, email_id: int) -> sqlite3.Row | None:
         return self.conn.execute(
             "SELECT e.*, c.name AS contact_name, c.title AS contact_title, c.role AS contact_role, "
-            "j.company, j.title AS job_title FROM emails e JOIN contacts c ON c.id = e.contact_id "
+            "j.company, j.title AS job_title, COALESCE(NULLIF(j.url, ''), j.apply_url) AS job_url FROM emails e JOIN contacts c ON c.id = e.contact_id "
             "JOIN jobs j ON j.id = e.job_id WHERE e.id = ?", (email_id,)
         ).fetchone()
 
     def emails(self, status: str | None = None) -> list[sqlite3.Row]:
         sql = (
-            "SELECT e.*, c.name AS contact_name, c.role AS contact_role, j.company, j.title AS job_title "
+            "SELECT e.*, c.name AS contact_name, c.role AS contact_role, j.company, j.title AS job_title, COALESCE(NULLIF(j.url, ''), j.apply_url) AS job_url "
             "FROM emails e JOIN contacts c ON c.id = e.contact_id JOIN jobs j ON j.id = e.job_id"
         )
         args: tuple = ()
@@ -506,8 +506,13 @@ class Database:
         """The stored analysis as it is on disk, without parsing it into a model (its shape changes)."""
         return self.conn.execute("SELECT * FROM job_analysis WHERE job_id = ?", (job_id,)).fetchone()
 
+    def job_companies(self) -> list[tuple[str, int]]:
+        """(company, number of jobs), A to Z."""
+        return [(r[0], r[1]) for r in self.conn.execute(
+            "SELECT company, COUNT(*) FROM jobs GROUP BY company ORDER BY LOWER(company)")]
+
     def job_rows(self, min_score: int | None = None, status: str | None = None,
-                 limit: int = 500) -> list[sqlite3.Row]:
+                 limit: int = 500, company: str | None = None) -> list[sqlite3.Row]:
         """Jobs with fit, resume and how far outreach has got on each."""
         sql = (
             f"SELECT j.*, a.fit_score, a.resume, {FRESHNESS_COLUMNS}, "
@@ -523,6 +528,9 @@ class Database:
         if status:
             sql += " AND j.status = ?"
             args.append(status)
+        if company:
+            sql += " AND j.company = ?"
+            args.append(company)
         sql += f" ORDER BY a.fit_score IS NULL, {PRIORITY_SQL} DESC, a.fit_score DESC, j.first_seen_at DESC LIMIT ?"
         args.append(limit)
         return self.conn.execute(sql, args).fetchall()
@@ -532,7 +540,7 @@ class Database:
 
     def emails_for_job(self, job_id: int) -> list[sqlite3.Row]:
         return self.conn.execute(
-            "SELECT e.*, c.name AS contact_name, c.role AS contact_role, j.company, j.title AS job_title "
+            "SELECT e.*, c.name AS contact_name, c.role AS contact_role, j.company, j.title AS job_title, COALESCE(NULLIF(j.url, ''), j.apply_url) AS job_url "
             "FROM emails e JOIN contacts c ON c.id = e.contact_id JOIN jobs j ON j.id = e.job_id "
             "WHERE e.job_id = ? ORDER BY e.id", (job_id,)
         ).fetchall()
@@ -541,7 +549,7 @@ class Database:
         """Emails that went out or failed to, newest first, with their latest event."""
         return self.conn.execute(
             "SELECT e.*, c.name AS contact_name, c.title AS contact_title, c.role AS contact_role, "
-            "j.company, j.title AS job_title, "
+            "j.company, j.title AS job_title, COALESCE(NULLIF(j.url, ''), j.apply_url) AS job_url, "
             "(SELECT kind FROM email_events v WHERE v.email_id = e.id ORDER BY v.at DESC, v.id DESC LIMIT 1) "
             "AS last_event, "
             "(SELECT at FROM email_events v WHERE v.email_id = e.id ORDER BY v.at DESC, v.id DESC LIMIT 1) "
@@ -572,7 +580,7 @@ class Database:
         """Approved emails still waiting to go, the soonest first (no time set counts as soonest)."""
         return self.conn.execute(
             "SELECT e.*, c.name AS contact_name, c.role AS contact_role, c.do_not_contact, "
-            "j.company, j.title AS job_title "
+            "j.company, j.title AS job_title, COALESCE(NULLIF(j.url, ''), j.apply_url) AS job_url "
             "FROM emails e JOIN contacts c ON c.id = e.contact_id JOIN jobs j ON j.id = e.job_id "
             "WHERE e.status = 'approved' AND e.sent_at IS NULL "
             "ORDER BY e.scheduled_at IS NOT NULL, e.scheduled_at, e.id"
@@ -676,7 +684,7 @@ class Database:
 
     def emails_in_drafts(self) -> list[sqlite3.Row]:
         return self.conn.execute(
-            "SELECT e.*, c.name AS contact_name, c.role AS contact_role, j.company, j.title AS job_title "
+            "SELECT e.*, c.name AS contact_name, c.role AS contact_role, j.company, j.title AS job_title, COALESCE(NULLIF(j.url, ''), j.apply_url) AS job_url "
             "FROM emails e JOIN contacts c ON c.id = e.contact_id JOIN jobs j ON j.id = e.job_id "
             "WHERE e.status = 'in_drafts' ORDER BY e.decided_at, e.id"
         ).fetchall()
@@ -693,7 +701,7 @@ class Database:
         """Sent emails with no answer and no outcome, sent before the cutoff, not yet followed up."""
         return self.conn.execute(
             "SELECT e.*, c.name AS contact_name, c.role AS contact_role, c.do_not_contact, "
-            "j.company, j.title AS job_title FROM emails e JOIN contacts c ON c.id = e.contact_id "
+            "j.company, j.title AS job_title, COALESCE(NULLIF(j.url, ''), j.apply_url) AS job_url FROM emails e JOIN contacts c ON c.id = e.contact_id "
             "JOIN jobs j ON j.id = e.job_id "
             "WHERE e.status = 'sent' AND e.outcome = '' AND e.sent_at <= ? AND c.do_not_contact = 0 "
             "AND NOT EXISTS (SELECT 1 FROM email_events v WHERE v.email_id = e.id "
@@ -820,12 +828,12 @@ class Database:
 
     def application(self, app_id: int) -> sqlite3.Row | None:
         return self.conn.execute(
-            "SELECT a.*, j.company, j.title AS job_title, j.location AS job_location FROM applications a "
+            "SELECT a.*, j.company, j.title AS job_title, COALESCE(NULLIF(j.url, ''), j.apply_url) AS job_url, j.location AS job_location FROM applications a "
             "JOIN jobs j ON j.id = a.job_id WHERE a.id = ?", (app_id,)
         ).fetchone()
 
     def applications(self, status: str | None = None) -> list[sqlite3.Row]:
-        sql = ("SELECT a.*, j.company, j.title AS job_title, j.location AS job_location FROM applications a "
+        sql = ("SELECT a.*, j.company, j.title AS job_title, COALESCE(NULLIF(j.url, ''), j.apply_url) AS job_url, j.location AS job_location FROM applications a "
                "JOIN jobs j ON j.id = a.job_id")
         args: tuple = ()
         if status:

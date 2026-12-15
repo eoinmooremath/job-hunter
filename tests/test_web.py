@@ -76,8 +76,55 @@ def test_read_analysis_survives_bad_input():
 
 def test_jobs_filter_and_links(demo):
     page = client(demo).get("/jobs?min_score=70").text
-    assert "Examplify" in page and "Demo Labs" in page and "Samplesoft" not in page
+    assert ">Examplify</a>" in page and ">Demo Labs</a>" in page and ">Samplesoft</a>" not in page
     assert 'href="https://jobs.example.com/examplify"' in page
+
+
+def test_emails_link_to_the_real_posting(demo):
+    c = client(demo)
+    for page in (c.get("/review").text, c.get(f"/emails/{demo['sent']}").text, c.get("/sent").text):
+        assert 'class="posting-link" href="https://jobs.example.com/' in page
+
+
+def test_review_cards_show_who_the_person_is_and_filter_by_company(demo):
+    conn = db(demo).conn
+    pat = conn.execute("SELECT id FROM contacts WHERE name = 'Pat Clean'").fetchone()["id"]
+    conn.execute("UPDATE contacts SET linkedin_url = 'https://www.linkedin.com/in/pat-clean', "
+                 "rank_reason = 'Leads the data team' WHERE id = ?", (pat,))
+    conn.commit()
+    leads_dir = Path(demo["db_path"]).parent / "leads"
+    leads_dir.mkdir(exist_ok=True)
+    (leads_dir / f"{pat}-pat-clean.md").write_text(
+        "---\ncontact_id: {0}\nidentity: confirmed\n---\n\n# Pat Clean, Examplify\n\nRuns data at Examplify.\n\n"
+        "## Sources\n- [S1] https://www.linkedin.com/in/pat-clean (LinkedIn profile)\n"
+        "- [S2] https://blog.example.com/pat (Pat's blog post)\n".format(pat), encoding="utf-8")
+    c = client(demo)
+    page = c.get("/review").text
+    assert 'href="https://www.linkedin.com/in/pat-clean"' in page and "Leads the data team" in page
+    assert 'href="https://jobs.example.com/examplify"' in page and f'href="/leads/{pat}"' in page
+    assert "Runs data at Examplify." in page and "Pat&#39;s blog post" in page or "Pat's blog post" in page
+    assert "no LinkedIn found" in page  # the other demo contacts have none
+    only = c.get("/review?company=Examplify").text.split("Approved, waiting to send")[0]
+    assert "Pat Clean" in only and "Robin Warn" in only and "Sam Due" not in only and "at Examplify, of" in only
+    brief = c.get(f"/leads/{pat}").text
+    assert "Runs data at Examplify." in brief and 'href="https://blog.example.com/pat"' in brief
+    assert c.get("/leads/999").status_code == 404
+    jobs = c.get("/jobs?company=Samplesoft").text
+    assert "Analytics Engineer" in jobs and ">Examplify<" not in jobs
+
+
+def test_campaign_page_shows_versions_settings_and_results(demo):
+    raw = {"outreach": {"variants": ["disclosure_early"], "closing": "Happy to talk.", "max_words": 180},
+           "sender": {"name": "Alex Demo", "phone": "555-0100", "process_url": "https://example.com/how"}}
+    page = client(demo, raw=raw).get("/campaign").text
+    assert "disclosure early" in page and "disclosure late" in page and "in use" in page and ">off<" in page
+    assert "Happy to talk. You can reach me on 555-0100." in page and "The code is at https://example.com/how" in page
+    assert "180 words" in page and "0 of 1 (0%)" in page  # the sent hiring-manager email, as on the overview
+    # early: opening, disclosure, fit; late: opening, fit, disclosure
+    late, early = page.split("<h2>Results</h2>")[0].split('class="chart-card variant-card"')[1:]  # late first
+    assert late.index("<b>Fit</b>") < late.index("<b>Disclosure</b>")
+    assert early.index("<b>Disclosure</b>") < early.index("<b>Fit</b>")
+    assert 'href="/campaign"' in client(demo).get("/").text
 
 
 def test_editing_keeps_file_and_database_in_step(demo):
