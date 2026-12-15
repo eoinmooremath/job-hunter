@@ -244,11 +244,12 @@ def test_written_brief_keeps_only_what_the_sources_support(tmp_path: Path, monke
             {"text": "Talks about fundraising.", "sources": [repost], "quote": "We raised a round"},
         ],
         "openers": [
-            {"text": "Your router post says the best model can be outdated by Friday; I rerun a fixed set of test "
-                     "questions after every change for the same reason.", "sources": [blog],
-             "quote": "could be outdated by Friday", "user_quote": "A fixed set of test questions is rerun"},
-            {"text": "I led a team of 50 at Google.", "sources": [post], "quote": "Today we are launching our router",
-             "user_quote": "led a team of 50 at Google"},
+            {"text": "Your router post says the best model can be outdated by Friday.", "sources": [blog],
+             "quote": "could be outdated by Friday",
+             "bridge": "I rerun a fixed set of test questions after every change for the same reason.",
+             "user_quote": "A fixed set of test questions is rerun"},
+            {"text": "Your launch post was a good read.", "sources": [post], "quote": "Today we are launching our router",
+             "bridge": "I led a team of 50 at Google.", "user_quote": "led a team of 50 at Google"},
         ],
     }
     backend = FakeBackend(answer)
@@ -264,6 +265,8 @@ def test_written_brief_keeps_only_what_the_sources_support(tmp_path: Path, monke
     assert "Three years ago" in brief.section("Communication style")
     assert "fundraising" not in brief.section("Communication style")      # a repost is not their voice
     assert len(brief.openers) == 2 and "Google" not in text.split("## Uncertain")[0]
+    assert "for the same reason" in brief.openers[0]                      # a bridge backed by the user's files
+    assert brief.openers[1].startswith("Your launch post was a good read. [")   # its bridge was not
     assert "dentist" in brief.section("Uncertain")
     assert sum("dropped" in p for p in problems) == 4
     assert "Head of Applied AI at Example Corp, since Aug 2019" in brief.section("Who they are")
