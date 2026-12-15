@@ -378,3 +378,11 @@ def test_a_quote_from_a_page_about_several_people_must_be_near_the_contacts_name
             "Sam Roe wrote the Token Casino essay.")
     assert research.near_name("leads applied AI", text, "Jane Doe")
     assert not research.near_name("wrote the Token Casino essay", text, "Jane Doe")
+
+
+def test_headlines_must_name_the_company_not_the_word():
+    assert research.headline_names_company("Corporate-Card Startup Ramp Raising Funds at $70 Billion Valuation", "Ramp")
+    assert research.headline_names_company("Velosio partners with Ramp to integrate spend management", "Ramp")
+    assert not research.headline_names_company("Caltrans Announces Daytime 101 Off-Ramp Closures", "Ramp")
+    assert not research.headline_names_company("Skyroot Needs $500 Million to Ramp Up Launches", "Ramp")
+    assert not research.headline_names_company("Factories ramp up output", "Ramp")

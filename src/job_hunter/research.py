@@ -476,6 +476,12 @@ def news_items(client: httpx.Client, query: str, must: Callable[[str, str], bool
     return items
 
 
+def headline_names_company(title: str, company: str) -> bool:
+    """True if a headline names the company, not just the word: "Ramp raises", not "Off-Ramp" or "Ramp Up"."""
+    pattern = rf"(?<![A-Za-z0-9-]){re.escape(company)}(?![A-Za-z0-9-])(?!\s+(?i:up|down)\b)"
+    return re.search(pattern, title) is not None   # case matters: the company is capitalised
+
+
 def company_research(card: dict, client: httpx.Client, settings: "ResearchSettings",
                      today: str) -> tuple[list[Item], list[str]]:
     """What the company offers and what is new there, and press that names the contact. Costs nothing."""
@@ -499,8 +505,7 @@ def company_research(card: dict, client: httpx.Client, settings: "ResearchSettin
         notes.append(f"The company website could not be read: {exc.message[:80]}")
 
     def names_company(title: str, summary: str) -> bool:
-        # Case matters here: "Ramp" the company, not "ramp up".
-        return re.search(rf"(?<![A-Za-z0-9]){re.escape(company)}(?![A-Za-z0-9])(?!\s+(?:up|down)\b)", title) is not None
+        return headline_names_company(title, company)
 
     def names_person(title: str, summary: str) -> bool:
         text = f"{title} {summary}"
@@ -1001,6 +1006,8 @@ def write_brief(dossier: Dossier, backend, model: str, root: Path,
     for item in dossier.items:
         if blocked(item.url):
             item.sid, item.confirmed, item.why = "", False, "a people-search or contact-data site; never used"
+        elif item.kind == "news" and not headline_names_company(item.title.rsplit(" (", 1)[0], dossier.card["company"]):
+            item.sid, item.confirmed, item.why = "", False, "the headline uses the word, not the company"
     draft, kept, dropped = None, {}, []
     if dossier.cited():
         try:
