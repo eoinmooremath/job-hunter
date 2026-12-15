@@ -78,33 +78,61 @@ resumes:
   The choice is stored with the job and shown by `job-hunter jobs`.
 - `title` is how the email describes you for those jobs.
 - `job-hunter analyze --rescore` checks your resumes again against every posting read earlier.
-  Run it after you edit a resume or change `match_titles`. The postings are not re-read.
+  Run it after you edit a resume, your skills list or `match_titles`. The postings are not re-read.
 
 ## How fit is scored
 
-The model never gives the score. It works in two steps, and the code does the counting:
+The model never gives the score, and it never judges how strong you are. Both come from your
+skills list, `data/skills.yaml` (`skills_path` in config.yaml), which you check by hand.
 
 1. The model reads the posting on its own, without your resume, and lists what is required and
    what is preferred.
-2. For each requirement, the model copies the passage of your resume that shows it and says
-   whether that is `met`, `partly` or `missing`.
-3. The code looks for each passage in your resume word for word, allowing only differences of
-   case, punctuation and word endings ("designed" for "designs"). A claim whose passage is not
-   there counts as `missing`, and so does a requirement the model skipped. The checklist shows
-   the resume's own wording.
+2. For each requirement, the model names the skills from your list that it is about (by id) and
+   the area it belongs to (software, communication, sales and so on). It sees only skill names
+   and areas, never your levels or years.
+3. The code gives the credit from your list:
+   - level: `expert` or `core` is met, `working` is partly, `exposure` earns nothing;
+   - area: a skill counts only toward the areas listed for it, so fifteen years of teaching never
+     count toward "10+ years of software engineering";
+   - years: the code reads "N+ years" from the requirement itself and compares it with the
+     skill's years. Under half of N is missing, and a required item asking for twice your years
+     caps the whole score at 40;
+   - closeness: a skill the model calls related rather than the same earns partly at most.
 4. The score is the share of points earned: a required item is worth 3, a preferred one 1, and
-   `partly` earns half.
+   `partly` earns 0.4.
 
-`job-hunter show <id>` prints the whole checklist with the resume passage behind each line, so a
-score can be read rather than trusted. Two limits remain: the code proves a passage is really in
-your resume, not that it is relevant to the requirement, and the list of requirements is still
-the model's reading of the posting.
+### The skills list
+
+Each skill has a level, professional years, the areas it counts toward, and `links`: lines copied
+from your resumes that show it, each with the role it comes from and that role's share of the
+years. `part_of` records overlap. `corporate_training` (1.8 years) is part of
+`teaching_presenting` (15), so its years are inside the 15, never on top of them. The scorer
+never adds skills together either: it uses the single best one.
+
+`job-hunter skills` prints the list as a tree (a skill sits under the one it is part of), shows
+which resumes each line appears in, and lists problems: a quote found in no resume, or a part
+worth more years than its whole. It exits with an error when there are any, and `analyze` warns
+about them too. The resumes it checks are listed under `sources:` at the top of the file.
+
+`job-hunter show <id>` prints the checklist: for each requirement, the skill that earned the
+credit and its line from the resume used for that job. When that resume shows none of the
+skill's lines, the credit stands (the list is about you), but the checklist says so: add it to
+that resume or mention it in the letter. Letters can draw on the same links.
+
+Two limits remain: which skill a requirement is about is still the model's call (a near miss is
+only partly caught by the closeness rule), and the list of requirements is its reading of the
+posting.
+
+Without a skills list, fit falls back to resume quotes: the model copies the passage of your
+resume that shows each requirement, and the code confirms it word for word, allowing only
+differences of case, punctuation and word endings.
 
 ## Daily use
 
 ```powershell
 uv run job-hunter ingest      # fetch postings from every enabled source
 uv run job-hunter analyze     # read new postings and check your resume against each
+uv run job-hunter skills      # your skills list as a tree, every link checked against your resumes
 uv run job-hunter jobs        # list jobs, best fit first
 uv run job-hunter show 12     # one job: the requirement checklist, fit, contacts
 uv run job-hunter contacts    # find people for jobs scoring >= contacts.min_fit_score

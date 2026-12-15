@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 
 from .models import FitJudgements, PostingFacts, RequirementCheck, SkillMatches
-from .skills import LEVEL_RANK, Skill
+from .skills import LEVEL_RANK, Skill, evidence_for
 from .text import find_passage, plain_words
 
 MUST_WEIGHT = 3  # a required item counts three times as much as a preferred one
@@ -91,13 +91,21 @@ def _years_text(years: float) -> str:
     return f"{years:g} year" + ("" if years == 1 else "s")
 
 
-def check_with_skills(facts: PostingFacts, answer: SkillMatches, skills: list[Skill]) -> list[RequirementCheck]:
+NOT_ON_RESUME = "Your skills list has this, but the resume used for this job does not show it."
+
+
+def check_with_skills(facts: PostingFacts, answer: SkillMatches, skills: list[Skill],
+                      resume: str = "") -> list[RequirementCheck]:
     """Score each requirement from the user's own skills list.
 
     The model only names the skills a requirement is about and the requirement's area. The
     code keeps a skill only if it is listed for that area (so teaching never counts toward
     software engineering), takes the strongest one, turns its level into a verdict, and caps
     the verdict when the requirement asks for more years than the list shows.
+
+    The evidence is the skill's first linked line found in `resume` (the version used for this
+    job), in that resume's words. When the resume shows none of them the credit stands, since
+    the list is about the person, but the check says so.
     """
     by_id = {s.id: s for s in skills}
     items = requirements(facts)
@@ -129,7 +137,8 @@ def check_with_skills(facts: PostingFacts, answer: SkillMatches, skills: list[Sk
         best = strongest(usable)
         verdict = LEVEL_VERDICT[best.level]
         check.skill = best.id
-        check.evidence = best.evidence
+        on_resume = evidence_for(best, resume) if resume else ""
+        check.evidence = on_resume or best.evidence
         if verdict == "missing":
             check.note = f"{best.name}: listed as exposure only."
             continue
@@ -145,6 +154,8 @@ def check_with_skills(facts: PostingFacts, answer: SkillMatches, skills: list[Sk
         if match.closeness != "same" and verdict == "met":
             verdict = "partly"
             check.note = " ".join(filter(None, [check.note, f"{best.name} is related, not the same thing."]))
+        if resume and not on_resume:
+            check.note = " ".join(filter(None, [check.note, NOT_ON_RESUME]))
         check.verdict = verdict
     return checks
 

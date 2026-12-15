@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import sys
+import textwrap
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -23,7 +24,7 @@ from .ingest import ingest
 from .llm import LLMError, build_analyst, build_backend
 from .rocketreach import RocketReach
 from .search import SerpApi
-from .skills import load_skills
+from .skills import check_links, load_skills, load_sources
 
 
 def _clip(value: str, width: int) -> str:
@@ -70,6 +71,11 @@ def cmd_analyze(args, config: Config, db: Database) -> int:
     except ValueError as exc:
         print(f"Your skills list has a problem: {exc}")
         return 1
+    if skills:
+        problems = check_links(skills, _skill_sources(config)).problems
+        if problems:
+            print(f"Note: your skills list has {len(problems)} problem(s), such as links not found in any "
+                  "resume. Run `job-hunter skills` to see them.")
     analyst = build_analyst(config.llm, skills)
     basis = f"your skills list ({len(skills)} skills in {config.skills_path})" if skills else "resume quotes"
     print(f"Reading postings with {analyst.parse_model} and scoring fit from {basis} with {analyst.fit_model} "
@@ -80,6 +86,62 @@ def cmd_analyze(args, config: Config, db: Database) -> int:
         print(f"Stopped: {exc}")
         return 1
     print(f"\n{done} postings scored" + (f", {failed} failed." if failed else "."))
+    return 0
+
+
+def _skill_sources(config: Config) -> dict[str, str]:
+    fallback = {profile.name: profile.path for profile in config.resume_profiles()}
+    return load_sources(config.skills_path, fallback)
+
+
+def cmd_skills(args, config: Config, db: Database) -> int:
+    """Print the skills list as a tree and check every link against the resumes."""
+    try:
+        skills = load_skills(config.skills_path)
+    except ValueError as exc:
+        print(f"Your skills list has a problem: {exc}")
+        return 1
+    if not skills:
+        print(f"No skills list at {config.skills_path}: fit is scored from resume quotes.")
+        return 0
+    sources = _skill_sources(config)
+    report = check_links(skills, sources)
+    links = sum(len(s.links) for s in skills)
+    print(f"{config.skills_path}: {len(skills)} skills, {links} resume links.")
+    print("Resumes: " + ", ".join(f"{name} ({path})" for name, path in sources.items()))
+    print("An indented skill is part of the one above it: its years are inside that skill's, not extra.")
+
+    children: dict[str, list] = {}
+    for skill in skills:
+        children.setdefault(skill.part_of, []).append(skill)
+
+    def show(skill, depth: int) -> None:
+        pad = "    " * depth
+        years = f", {skill.years:g} year{'' if skill.years == 1 else 's'}" if skill.years else ""
+        print(f"\n{pad}{skill.id}: {skill.name}")
+        print(f"{pad}  {skill.level}{years}  [areas: {', '.join(skill.areas)}]"
+              + (f"  part of {skill.part_of}" if skill.part_of else ""))
+        if skill.note and not args.short:
+            print(textwrap.fill(skill.note, width=100, initial_indent=f"{pad}  note: ",
+                                subsequent_indent=f"{pad}        "))
+        if not args.short:
+            for index, link in enumerate(skill.links):
+                where = report.found.get((skill.id, index)) or []
+                share = f", {link.years:g} years" if link.years is not None else ""
+                found = ", ".join(where) if where else "NOT FOUND in any resume"
+                print(f"{pad}  - {link.what or 'resume line'}{share}  [{found}]")
+                print(f"{pad}    \"{link.quote}\"")
+        for child in children.get(skill.id, []):
+            show(child, depth + 1)
+
+    for skill in children.get("", []):
+        show(skill, 0)
+    if report.problems:
+        print(f"\n{len(report.problems)} problem(s):")
+        for problem in report.problems:
+            print(f"  - {problem}")
+        return 1
+    print(f"\nAll {links} links were found in your resumes.")
     return 0
 
 
@@ -377,6 +439,9 @@ def build_parser() -> argparse.ArgumentParser:
                    help="also check your resume again against every posting read earlier "
                         "(after changing a resume; the postings are not re-read)")
 
+    p = sub.add_parser("skills", help="show your skills list and check its links against your resumes")
+    p.add_argument("--short", action="store_true", help="one line per skill: no notes or resume lines")
+
     p = sub.add_parser("jobs", help="list stored jobs, best fit first")
     p.add_argument("--min-score", type=int)
     p.add_argument("--status")
@@ -427,7 +492,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 COMMANDS = {
-    "ingest": cmd_ingest, "analyze": cmd_analyze, "jobs": cmd_jobs, "show": cmd_show,
+    "ingest": cmd_ingest, "analyze": cmd_analyze, "skills": cmd_skills, "jobs": cmd_jobs, "show": cmd_show,
     "contacts": cmd_contacts, "people": cmd_people, "watch": cmd_watch,
     "draft": cmd_draft, "drafts": cmd_drafts, "approve": cmd_approve, "reject": cmd_reject,
     "watchlist": cmd_watchlist, "status": cmd_status,
