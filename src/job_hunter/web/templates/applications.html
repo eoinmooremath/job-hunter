@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Applications{% endblock %}
+{% block content %}
+<h1>Applications <span class="muted small-h">{{ rows|length }} packet{{ '' if rows|length == 1 else 's' }}</span></h1>
+<p class="hint">Each packet holds a proposed answer for every field of a job's application form. Nothing is ever
+  submitted for you: approving a packet only marks it ready, and you fill in and submit the real form yourself.
+  Build one with <code>job-hunter apply &lt;job id&gt;</code>.</p>
+{% if rows %}
+<table class="plain">
+  <thead><tr><th>#</th><th>Company / role</th><th>Board</th><th>Status</th><th class="num">Fields</th>
+    <th class="num">Left for you</th><th class="num">To check</th><th>Real form</th></tr></thead>
+  <tbody>
+  {% for r in rows %}
+    {% set a = r.row %}{% set p = r.packet %}
+    <tr>
+      <td><a href="/applications/{{ a.id }}">{{ a.id }}</a></td>
+      <td>{{ a.company }} · <a href="/applications/{{ a.id }}">{{ a.job_title }}</a></td>
+      <td>{{ a.ats }}</td>
+      <td><span class="badge app-{{ a.status }}">{{ 'ready to submit' if a.status == 'approved' else a.status }}</span></td>
+      <td class="num">{{ p.answers|length if p else '' }}</td>
+      <td class="num">{{ p.needs_you()|length if p else '' }}</td>
+      <td class="num">{{ p.all_warnings()|length if p else '' }}</td>
+      <td>{% if a.apply_url|safe_url %}<a href="{{ a.apply_url|safe_url }}" target="_blank" rel="noopener noreferrer">open &#8599;</a>{% endif %}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="muted">No packets yet.</p>
+{% endif %}
+{% endblock %}

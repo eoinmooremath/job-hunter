@@ -265,6 +265,107 @@ def cmd_reject(args, config: Config, db: Database) -> int:
     return 0
 
 
+def cmd_apply(args, config: Config, db: Database) -> int:
+    from .applying import packets
+    from .applying.fill import AnswerWriter
+    from .applying.forms import FormError
+    from .applying.profile import load_applicant
+
+    try:
+        applicant = load_applicant(config.applicant_path)
+    except (FileNotFoundError, ValueError) as exc:
+        print(exc)
+        return 1
+    writer = None
+    if not args.no_model:
+        model = config.llm.draft_model or config.llm.parse_model
+        writer = AnswerWriter(build_backend(config.llm), model, temperature=min(config.outreach.temperature, 0.4))
+    with new_client() as client:
+        try:
+            job_id = int(args.target) if args.target.isdigit() else packets.add_job_from_url(db, client, args.target)
+            app_id, packet = packets.build_packet(db, config, applicant, job_id, client, writer, rebuild=args.rebuild)
+        except (FormError, ValueError) as exc:
+            print(f"No packet: {exc}")
+            return 1
+        except LLMError as exc:
+            print(f"Stopped: {exc}")
+            return 1
+    row = db.application(app_id)
+    print(f"Application packet {app_id} for job {job_id}, {packet.company}: {packet.job_title}")
+    print(f"  {packets.packet_summary(packet)}")
+    for answer in packet.needs_you():
+        print(f"  needs you: {_clip(answer.field.label, 70)}" + (" (required)" if answer.field.required else ""))
+    warnings = packet.all_warnings()
+    for warning in warnings:
+        print(f"  check: {_clip(warning, 110)}")
+    print(f"Read and edit it in {row['file_path']}, or on the dashboard, then "
+          f"`job-hunter approve-application {app_id}`.")
+    print(f"Nothing has been submitted. When it is approved, submit it yourself at {packet.apply_url}")
+    return 0
+
+
+def cmd_applications(args, config: Config, db: Database) -> int:
+    from .applying import packets
+
+    rows = db.applications(args.status)
+    if not rows:
+        print("No application packets yet. `job-hunter apply <job id>` builds one.")
+        return 0
+    print(f"{'id':>4}  {'job':>4}  {'status':<9} {'company':<16} {'role':<30} {'you':>3} {'check':>5}  file")
+    for row in rows:
+        packet = packets.load_packet(row)
+        print(f"{row['id']:>4}  {row['job_id']:>4}  {row['status']:<9} {_clip(row['company'], 16):<16} "
+              f"{_clip(row['job_title'], 30):<30} {len(packet.needs_you()) or '':>3} "
+              f"{len(packet.all_warnings()) or '':>5}  {row['file_path']}")
+    return 0
+
+
+def cmd_approve_application(args, config: Config, db: Database) -> int:
+    from .applying import packets
+
+    try:
+        packet = packets.approve(db, args.app_id, checked=args.checked)
+    except packets.NeedsCheck as exc:
+        print(f"Packet {args.app_id} has points to check first:")
+        for warning in exc.warnings:
+            print(f"  - {warning}")
+        for label in exc.needs_you:
+            print(f"  - left for you: {label}")
+        print("Fix the answers in the packet file if needed, then approve again with --checked.")
+        return 1
+    except ValueError as exc:
+        print(f"Not approved: {exc}")
+        return 1
+    print(f"Packet {args.app_id} is ready for you to submit by hand at {packet.apply_url}")
+    print("Nothing has been submitted. Once you have submitted it yourself: "
+          f"`job-hunter mark-submitted {args.app_id}`.")
+    return 0
+
+
+def cmd_reject_application(args, config: Config, db: Database) -> int:
+    from .applying import packets
+
+    try:
+        packets.reject(db, args.app_id)
+    except ValueError as exc:
+        print(f"Not rejected: {exc}")
+        return 1
+    print(f"Rejected packet {args.app_id}. `job-hunter apply <job id>` can build a new one.")
+    return 0
+
+
+def cmd_mark_submitted(args, config: Config, db: Database) -> int:
+    from .applying import packets
+
+    try:
+        packets.mark_submitted(db, args.app_id)
+    except ValueError as exc:
+        print(f"Not marked: {exc}")
+        return 1
+    print(f"Recorded packet {args.app_id} as submitted by you.")
+    return 0
+
+
 def cmd_watch(args, config: Config, db: Database) -> int:
     added = db.add_company(args.ats, args.slug, args.name or "", origin="manual")
     print(f"{'Added' if added else 'Already watching'} {args.ats}/{args.slug}.")
@@ -406,6 +507,26 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("reject", help="discard a draft")
     p.add_argument("email_id", type=int)
 
+    p = sub.add_parser("apply", help="build an application packet for a job, for you to check (submits nothing)")
+    p.add_argument("target", help="a job id, or an Ashby, Greenhouse or Lever posting link")
+    p.add_argument("--no-model", action="store_true", help="leave free-text questions blank instead of drafting them")
+    p.add_argument("--rebuild", action="store_true", help="replace the job's draft packet")
+
+    p = sub.add_parser("applications", help="list application packets and their files")
+    p.add_argument("--status", choices=["draft", "approved", "rejected", "submitted"])
+
+    p = sub.add_parser("approve-application",
+                       help="mark a packet ready for you to submit by hand, as edited in its file (submits nothing)")
+    p.add_argument("app_id", type=int)
+    p.add_argument("--checked", action="store_true",
+                   help="confirm you have dealt with the warnings and the fields left for you")
+
+    p = sub.add_parser("reject-application", help="discard an application packet")
+    p.add_argument("app_id", type=int)
+
+    p = sub.add_parser("mark-submitted", help="record that you submitted an approved application yourself")
+    p.add_argument("app_id", type=int)
+
     p = sub.add_parser("watch", help="add a company job board to the watch list")
     p.add_argument("ats", choices=["greenhouse", "lever", "ashby"])
     p.add_argument("slug")
@@ -433,6 +554,8 @@ COMMANDS = {
     "watchlist": cmd_watchlist, "status": cmd_status,
 }
 COMMANDS.update({"serve": cmd_serve, "send": cmd_send, "check-replies": cmd_check_replies})
+COMMANDS.update({"apply": cmd_apply, "applications": cmd_applications, "approve-application": cmd_approve_application,
+                 "reject-application": cmd_reject_application, "mark-submitted": cmd_mark_submitted})
 
 
 def main(argv: list[str] | None = None) -> int:

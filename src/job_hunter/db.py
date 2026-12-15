@@ -135,6 +135,29 @@ CREATE TABLE IF NOT EXISTS email_events (
 CREATE INDEX IF NOT EXISTS email_events_email ON email_events (email_id);
 """
 
+# Application packets (applying/packets.py): every field of a job's application form with a
+# proposed answer, held for the user to check. Approving one only marks it ready for the user to
+# submit by hand on the real form; nothing in the program submits an application.
+APPLICATIONS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS applications (
+    id INTEGER PRIMARY KEY,
+    job_id INTEGER NOT NULL REFERENCES jobs (id),
+    ats TEXT NOT NULL,                             -- ashby | greenhouse | lever
+    posting_url TEXT NOT NULL DEFAULT '',
+    apply_url TEXT NOT NULL DEFAULT '',           -- the real form, where the user submits it themselves
+    resume TEXT NOT NULL DEFAULT '',              -- resume profile the answers were drafted from
+    resume_file TEXT NOT NULL DEFAULT '',         -- the file to upload
+    model TEXT NOT NULL DEFAULT '',               -- the model that drafted free-text answers, if any
+    packet_json TEXT NOT NULL,                    -- the packet: every field, answer, source and warning
+    status TEXT NOT NULL DEFAULT 'draft',         -- draft | approved (ready to submit by hand) | rejected | submitted
+    file_path TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    decided_at TEXT,
+    submitted_at TEXT                             -- set by hand once the user has submitted it themselves
+);
+CREATE INDEX IF NOT EXISTS applications_job ON applications (job_id);
+"""
+
 
 # Freshness. The fit score says how well a job matches; it never changes with age. Priority is
 # what orders the work: fit, less a penalty once a posting is over a week old (half a point a
@@ -165,6 +188,7 @@ class Database:
         self.conn.execute("PRAGMA foreign_keys = ON")
         self.conn.executescript(SCHEMA)
         self.conn.executescript(EVENTS_SCHEMA)
+        self.conn.executescript(APPLICATIONS_SCHEMA)
         for table, column, definition in ADDED_COLUMNS:
             existing = {row["name"] for row in self.conn.execute(f"PRAGMA table_info({table})")}
             if column not in existing:
@@ -705,4 +729,73 @@ class Database:
             "SUM(e.outcome = 'interview') AS interviews "
             "FROM emails e JOIN contacts c ON c.id = e.contact_id WHERE e.status = 'sent' "
             "GROUP BY c.role, e.variant ORDER BY c.role, e.variant"
+        ).fetchall()
+
+    # ---- application packets ------------------------------------------------------------
+
+    def add_application(self, job_id: int, ats: str, posting_url: str, apply_url: str, resume: str,
+                        resume_file: str, model: str, packet_json: str) -> int:
+        cur = self.conn.execute(
+            "INSERT INTO applications (job_id, ats, posting_url, apply_url, resume, resume_file, model, packet_json, "
+            "created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (job_id, ats, posting_url, apply_url, resume, resume_file, model, packet_json, now()),
+        )
+        self.conn.commit()
+        return cur.lastrowid
+
+    def replace_application(self, app_id: int, posting_url: str, apply_url: str, resume: str, resume_file: str,
+                            model: str, packet_json: str) -> None:
+        """Rebuild a draft packet in place, keeping its id."""
+        self.conn.execute(
+            "UPDATE applications SET posting_url = ?, apply_url = ?, resume = ?, resume_file = ?, model = ?, "
+            "packet_json = ?, created_at = ? WHERE id = ? AND status = 'draft'",
+            (posting_url, apply_url, resume, resume_file, model, packet_json, now(), app_id),
+        )
+        self.conn.commit()
+
+    def set_application_file(self, app_id: int, file_path: str) -> None:
+        self.conn.execute("UPDATE applications SET file_path = ? WHERE id = ?", (file_path, app_id))
+        self.conn.commit()
+
+    def update_application_packet(self, app_id: int, packet_json: str, resume_file: str | None = None) -> None:
+        """Replace a draft packet's answers. Only drafts change: approved answers are what the user enters."""
+        self.conn.execute(
+            "UPDATE applications SET packet_json = ?, resume_file = COALESCE(?, resume_file) "
+            "WHERE id = ? AND status = 'draft'", (packet_json, resume_file, app_id)
+        )
+        self.conn.commit()
+
+    def application(self, app_id: int) -> sqlite3.Row | None:
+        return self.conn.execute(
+            "SELECT a.*, j.company, j.title AS job_title, j.location AS job_location FROM applications a "
+            "JOIN jobs j ON j.id = a.job_id WHERE a.id = ?", (app_id,)
+        ).fetchone()
+
+    def applications(self, status: str | None = None) -> list[sqlite3.Row]:
+        sql = ("SELECT a.*, j.company, j.title AS job_title, j.location AS job_location FROM applications a "
+               "JOIN jobs j ON j.id = a.job_id")
+        args: tuple = ()
+        if status:
+            sql += " WHERE a.status = ?"
+            args = (status,)
+        return self.conn.execute(sql + " ORDER BY a.id", args).fetchall()
+
+    def live_application_for_job(self, job_id: int) -> sqlite3.Row | None:
+        """The job's packet that is not rejected, if any (there is at most one)."""
+        return self.conn.execute(
+            "SELECT * FROM applications WHERE job_id = ? AND status != 'rejected' ORDER BY id DESC LIMIT 1", (job_id,)
+        ).fetchone()
+
+    def decide_application(self, app_id: int, status: str) -> None:
+        stamp = now()
+        self.conn.execute(
+            "UPDATE applications SET status = ?, decided_at = ?, "
+            "submitted_at = CASE WHEN ? = 'submitted' THEN ? ELSE submitted_at END WHERE id = ?",
+            (status, stamp, status, stamp, app_id),
+        )
+        self.conn.commit()
+
+    def sightings(self, job_id: int) -> list[sqlite3.Row]:
+        return self.conn.execute(
+            "SELECT * FROM job_sightings WHERE job_id = ? ORDER BY seen_at DESC", (job_id,)
         ).fetchall()

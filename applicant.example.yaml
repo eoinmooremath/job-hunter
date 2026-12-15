@@ -1,0 +1,58 @@
+# Copy to data/applicant.yaml (git-ignored) and replace every value with your own.
+# Everything here is made up. `job-hunter apply` fills application forms from this file; anything
+# it cannot answer from here, from your resume or from the posting is left blank for you.
+#
+# There is no place for gender, race, veteran status, disability or similar questions, and the
+# program refuses a file that has them: it never answers those for you.
+
+name: Alex Example
+first_name: Alex
+last_name: Example
+preferred_name: ""
+email: alex.example@example.com
+phone: "+1 555 0100"
+location:
+  city: Springfield
+  region: Oregon
+  country: United States
+current_company: Example Analytics
+linkedin_url: https://www.linkedin.com/in/alex-example-000
+github_url: https://github.com/alex-example-000
+website_url: https://alex.example.com
+twitter_url: ""
+
+# One entry per country you may be asked about. A country not listed is left blank for you.
+# "the country you applied for" is worked out from the job's location when it names a country
+# or a US state.
+work_authorization:
+  - country: United States
+    authorized: true
+    needs_sponsorship: false
+  - country: Canada
+    authorized: false
+    needs_sponsorship: true
+
+notice_period: 2 weeks
+earliest_start: two weeks after an offer is accepted
+salary_expectation: ""   # left blank: salary questions are left for you
+
+# How you found jobs, best first. The first that matches an option on the form is chosen; a
+# free-text question gets the first entry.
+how_did_you_hear: [Company website, Careers page, Job board, Other]
+
+# The file to upload for each resume profile in config.yaml (by name). `default` covers the rest.
+resume_files:
+  default: data/resumes/alex_example.pdf
+  # ai_engineer: data/resumes/ai_engineer.pdf
+
+# Your own answers to other recurring questions. A question whose label contains any of the
+# `match` words (ignoring case) gets the answer. Yes/no questions take "Yes" or "No"; for a
+# choice, write the option as the form shows it.
+answers:
+  - match: [relocate, relocation]
+    answer: "No"
+  - match: ["worked for", "worked at", "previously employed", "interviewed at", "interviewed with"]
+    answer: "No"
+  - match: ["in-person", "in person", "days per week", "days a week", "hybrid"]
+    answer: "Yes"
+    note: Open to hybrid work.

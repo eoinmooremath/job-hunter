@@ -18,6 +18,8 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 from .. import drafting
+from ..applying import packets
+from ..applying.fill import SOURCE_LABELS
 from ..db import OUTCOMES, Database
 from ..sending import (
     MailerFactory, MailServer, SendingSettings, load_raw_config, local_now, next_send_slot, send_due,
@@ -134,6 +136,7 @@ def create_app(db_path: str | Path, config_path: str | Path = "config.yaml", raw
     def render(request: Request, db: Database, name: str, **context) -> HTMLResponse:
         context.update(
             nav_drafts=db.email_status_counts().get("draft", 0),
+            nav_applications=len(db.applications("draft")),
             nav_due=len(db.due_emails(to_utc_iso(now()))),
             msg=request.query_params.get("msg", ""),
             err=request.query_params.get("err", ""),
@@ -310,6 +313,118 @@ def create_app(db_path: str | Path, config_path: str | Path = "config.yaml", raw
         if sent == "1":
             return redirect(f"/emails/{email_id}", msg="Marked sent. Set an outcome when you hear back.")
         return redirect(f"/emails/{email_id}", msg="Marked failed. Retry it if you want it sent.")
+
+    # ---- application packets ------------------------------------------------------------
+    # Approving a packet only marks it ready for the user to submit by hand on the real form.
+    # Nothing here submits an application, or contacts the job board at all.
+
+    def application_or_404(db: Database, app_id: int):
+        row = db.application(app_id)
+        if row is None:
+            raise HTTPException(404, f"No application packet with id {app_id}")
+        return row
+
+    @app.get("/applications", response_class=HTMLResponse)
+    def applications(request: Request, db: Database = Depends(get_db)):
+        rows = []
+        for row in db.applications():
+            try:
+                packet = packets.load_packet(row)
+            except ValueError:
+                packet = None
+            rows.append({"row": row, "packet": packet})
+        return render(request, db, "applications.html", rows=rows)
+
+    @app.get("/applications/{app_id}", response_class=HTMLResponse)
+    def application_page(request: Request, app_id: int, db: Database = Depends(get_db)):
+        row = application_or_404(db, app_id)
+        problem = ""
+        try:
+            packet = packets.packet_with_file_edits(row) if row["status"] == "draft" else packets.load_packet(row)
+        except ValueError as exc:
+            packet, problem = packets.load_packet(row), f"The packet file could not be read ({exc}); showing the stored answers."
+        return render(request, db, "application.html", row=row, packet=packet, problem=problem,
+                      warnings=packet.all_warnings(), needs=packet.needs_you(), counts=packet.counts(),
+                      fingerprint=packets.file_fingerprint(row), SOURCE_LABELS=SOURCE_LABELS)
+
+    @app.post("/applications/{app_id}/decide")
+    async def application_decide(request: Request, app_id: int):
+        # The field names depend on the packet, so the form is read here; the connection is opened in
+        # this thread too (SQLite connections stay in the thread that made them).
+        form = await request.form()
+        db = Database(db_path)
+        try:
+            return decide_packet(db, app_id, form)
+        finally:
+            db.close()
+
+    def decide_packet(db: Database, app_id: int, form) -> RedirectResponse:
+        row = application_or_404(db, app_id)
+        target = f"/applications/{app_id}"
+        if row["status"] != "draft":
+            return redirect(target, err=f"Packet {app_id} is already {row['status']}.")
+        action = str(form.get("action", ""))
+        if action not in ("save", "approve"):
+            return redirect(target, err=f"Unknown action {action!r}.")
+        try:
+            packet = packets.packet_with_file_edits(row)
+        except ValueError as exc:
+            return redirect(target, err=f"The packet file could not be read: {exc}")
+        edits: dict[str, object] = {}
+        for index, answer in enumerate(packet.answers):
+            name = f"f{index}"
+            if answer.reserved:
+                continue
+            if answer.field.kind == "multi_select":
+                if f"{name}__present" in form:
+                    edits[answer.field.key] = [str(v) for v in form.getlist(name)]
+            elif name in form:
+                edits[answer.field.key] = str(form.get(name))
+        resume = form.get("resume_file")
+        try:
+            changed = packets.apply_edits(packet, edits, str(resume) if resume is not None else None)
+            packets.save_packet(db, row, packet, expected=str(form.get("file_hash", "")))
+        except ValueError as exc:
+            return redirect(target, err=f"Not saved: {exc}")
+        if action == "save":
+            return redirect(target, msg=f"Saved packet {app_id} ({changed} change{'' if changed == 1 else 's'}; "
+                                        "file and database).")
+        try:
+            packets.approve(db, app_id, checked=bool(form.get("checked")))
+        except packets.NeedsCheck:
+            return redirect(target, err="This packet has warnings or fields left for you: tick \"I've checked these\" "
+                                        "to approve it. Your edits were saved.")
+        except ValueError as exc:
+            return redirect(target, err=f"Not approved: {exc}")
+        return redirect(target, msg=f"Packet {app_id} is ready for you to submit by hand on the real form. "
+                                    "Nothing has been submitted.")
+
+    @app.post("/applications/{app_id}/reject")
+    def application_reject(app_id: int, db: Database = Depends(get_db)):
+        application_or_404(db, app_id)
+        try:
+            packets.reject(db, app_id)
+        except ValueError as exc:
+            return redirect(f"/applications/{app_id}", err=f"Not rejected: {exc}")
+        return redirect("/applications", msg=f"Rejected packet {app_id}.")
+
+    @app.post("/applications/{app_id}/unapprove")
+    def application_unapprove(app_id: int, db: Database = Depends(get_db)):
+        application_or_404(db, app_id)
+        try:
+            packets.unapprove(db, app_id)
+        except ValueError as exc:
+            return redirect(f"/applications/{app_id}", err=str(exc))
+        return redirect(f"/applications/{app_id}", msg=f"Packet {app_id} is a draft again.")
+
+    @app.post("/applications/{app_id}/submitted")
+    def application_submitted(app_id: int, db: Database = Depends(get_db)):
+        application_or_404(db, app_id)
+        try:
+            packets.mark_submitted(db, app_id)
+        except ValueError as exc:
+            return redirect(f"/applications/{app_id}", err=str(exc))
+        return redirect(f"/applications/{app_id}", msg=f"Recorded packet {app_id} as submitted by you.")
 
     # ---- sent log and one email -------------------------------------------------------
 

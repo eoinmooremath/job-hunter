@@ -13,6 +13,8 @@
   <a href="/jobs" class="{{ 'on' if page in ('jobs', 'job') }}">Jobs</a>
   <a href="/review" class="{{ 'on' if page == 'review' }}">Review queue
     {% if nav_drafts %}<span class="count">{{ nav_drafts }}</span>{% endif %}</a>
+  <a href="/applications" class="{{ 'on' if page in ('applications', 'application') }}">Applications
+    {% if nav_applications %}<span class="count">{{ nav_applications }}</span>{% endif %}</a>
   <a href="/sent" class="{{ 'on' if page in ('sent', 'email') }}">Sent log</a>
   <a href="/send" class="{{ 'on' if page == 'send' }}">Sending
     {% if nav_due %}<span class="count due">{{ nav_due }} due</span>{% endif %}</a>
