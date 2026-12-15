@@ -54,6 +54,14 @@ sources:
     actor: sones~linkedin-jobs-scraper-lowcost
     posted_within: week    # day | week | month | any
     max_jobs_per_search: 50
+  wellfound:
+    enabled: false         # startup jobs from wellfound.com through Apify; needs APIFY_TOKEN
+    actor: blackfalcondata~wellfound-scraper   # about $0.003 a job
+    max_results_per_search: 30
+    remote: true           # a remote search for each keyword phrase in `searches`
+    locations: []          # and one per Wellfound city slug, e.g. [los-angeles]
+    remote_countries: [United States]   # drop remote jobs not open to these countries
+    experience_level: ""   # entry | mid | senior | staff; blank means any
 
 # Which models do the work. `ollama` runs them on this machine; `anthropic` uses Claude,
 # in which case the model names below are Claude ids such as claude-opus-5-5.

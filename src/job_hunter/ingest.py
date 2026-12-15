@@ -13,7 +13,7 @@ from .config import Config, Filters
 from .db import Database
 from .http import ApiError
 from .models import JobPosting
-from .sources import apify_linkedin, jsearch
+from .sources import apify_linkedin, apify_wellfound, jsearch
 from .sources.ats import board_from_url, fetch_board
 from .text import has_any_term
 
@@ -125,5 +125,20 @@ def ingest(db: Database, config: Config, client: httpx.Client, env: Mapping[str,
                 before = report.kept
                 _store(db, config, jobs, report, from_board=False)
                 log(f"  linkedin (apify): {len(jobs)} results, {report.kept - before} match your filters")
+
+    if wanted("wellfound", config.sources.wellfound.enabled):
+        token = env.get("APIFY_TOKEN", "")
+        if not token:
+            report.errors.append("wellfound: APIFY_TOKEN is not set")
+        elif config.searches:
+            try:
+                jobs = apify_wellfound.search(client, token, config.searches, config.sources.wellfound)
+            except ApiError as exc:
+                report.errors.append(f"wellfound: {exc}")
+            else:
+                db.log_usage("apify", "wellfound_jobs", credits=len(jobs))
+                before = report.kept
+                _store(db, config, jobs, report, from_board=False)
+                log(f"  wellfound (apify): {len(jobs)} results, {report.kept - before} match your filters")
 
     return report

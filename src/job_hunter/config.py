@@ -56,10 +56,22 @@ class ApifyLinkedInSettings(BaseModel):
     extra_input: dict = Field(default_factory=dict)  # merged into the actor input as-is
 
 
+class WellfoundSettings(BaseModel):
+    enabled: bool = False
+    actor: str = "blackfalcondata~wellfound-scraper"
+    max_results_per_search: int = 30  # each job costs about $0.003 of Apify credit
+    remote: bool = True  # search remote jobs for each keyword phrase
+    locations: list[str] = Field(default_factory=list)  # Wellfound city slugs, e.g. "los-angeles"
+    remote_countries: list[str] = Field(default_factory=lambda: ["United States"])  # keep remote jobs open to these
+    experience_level: str = ""  # entry | mid | senior | staff; blank means any
+    extra_input: dict = Field(default_factory=dict)  # merged into the actor input as-is
+
+
 class Sources(BaseModel):
     ats: AtsSettings = Field(default_factory=AtsSettings)
     jsearch: JSearchSettings = Field(default_factory=JSearchSettings)
     apify_linkedin: ApifyLinkedInSettings = Field(default_factory=ApifyLinkedInSettings)
+    wellfound: WellfoundSettings = Field(default_factory=WellfoundSettings)
 
 
 class LLMSettings(BaseModel):

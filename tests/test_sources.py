@@ -216,6 +216,52 @@ def test_apify_remote_searches_run_separately_and_mark_their_jobs_remote():
     assert [(j.location, j.remote) for j in jobs] == [("McLean, VA", None), ("McLean, VA (Remote)", True)]
 
 
+WELLFOUND_ITEMS = [
+    {"id": 5243239, "title": "AI Engineer", "companyName": "LandOffer", "remote": True,
+     "acceptedRemoteLocations": ["United States"], "locationNames": ["Los Angeles"],
+     "jobAddressCountry": "United States", "companyWebsite": "https://www.landoffer.ai",
+     "portalUrl": "https://wellfound.com/jobs/5243239-ai-engineer", "postedAt": "2026-12-07T11:52:17.000Z",
+     "description": "Build LLM agents for real estate."},
+    {"id": 5314671, "title": "AI Engineer", "companyName": "Holy Algorithm", "remote": True,
+     "acceptedRemoteLocations": ["Portugal"], "portalUrl": "https://wellfound.com/jobs/5314671-ai-engineer",
+     "description": "Remote from Portugal only."},
+    {"id": 1, "title": "Applied AI Engineer", "companyName": "Onsite Co", "remote": False,
+     "locationNames": ["Los Angeles", "San Francisco"], "companyWebsite": "onsite.co",
+     "description": {"text": "Plain text.", "html": "<p>Plain text.</p>"}},
+]
+
+
+def test_wellfound_runs_per_phrase_and_keeps_only_us_remote_jobs():
+    from job_hunter.config import WellfoundSettings
+    from job_hunter.sources import apify_wellfound
+
+    bodies = []
+
+    def handler(request):
+        if request.method == "POST":
+            bodies.append(json.loads(request.content))
+            return httpx.Response(201, json={"data": {"id": f"r{len(bodies)}", "status": "SUCCEEDED"}})
+        return httpx.Response(200, json=WELLFOUND_ITEMS if request.url.path.endswith("r1/dataset/items") else [])
+
+    jobs = apify_wellfound.search(
+        httpx.Client(transport=httpx.MockTransport(handler)), "t",
+        [Search(keywords="AI engineer", location="Los Angeles, CA"), Search(keywords="AI engineer", location="US")],
+        WellfoundSettings(enabled=True, locations=["los-angeles"], max_results_per_search=20), sleep=lambda _: None,
+    )
+    # One phrase (repeated searches collapse): a remote run and a Los Angeles run.
+    assert [(b["query"], b.get("remote"), b.get("location"), b["maxResults"]) for b in bodies] == [
+        ("AI engineer", True, None, 20), ("AI engineer", None, ["los-angeles"], 20)]
+    assert all(b["enrichDetail"] and b["descriptionFormat"] == "text" for b in bodies)
+    assert [(j.company, j.location, j.remote, j.company_domain) for j in jobs] == [
+        ("LandOffer", "Remote (United States)", True, "landoffer.ai"),  # the Portugal-only job is dropped
+        ("Onsite Co", "Los Angeles, San Francisco", False, "onsite.co"),
+    ]
+    landoffer = jobs[0]
+    assert (landoffer.source, landoffer.source_id, landoffer.posted_at.date().isoformat()) == (
+        "wellfound", "5243239", "2026-12-07")
+    assert jobs[1].description == "Plain text."
+
+
 def test_apify_start_is_retried_only_when_the_connection_never_opened():
     import pytest
 

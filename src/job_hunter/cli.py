@@ -368,7 +368,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("init", help="create config.yaml and the database")
 
     p = sub.add_parser("ingest", help="fetch postings from the enabled sources")
-    p.add_argument("--only", action="append", choices=["ats", "jsearch", "apify_linkedin"],
+    p.add_argument("--only", action="append", choices=["ats", "jsearch", "apify_linkedin", "wellfound"],
                    help="run just this source (repeatable), whether or not it is enabled")
 
     p = sub.add_parser("analyze", help="have the model read new postings and score fit")
