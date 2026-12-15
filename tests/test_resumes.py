@@ -106,7 +106,7 @@ def test_each_job_is_scored_against_the_resume_its_title_selects(tmp_path):
     engineer_line = next(line for line in lines if "AI Engineer" in line)
     assert engineer_line.endswith(
         "fit 75 against the engineer resume (1 of 1 required met; 0 of 1 preferred met); "
-        "1 claim without a real resume passage thrown out"
+        "1 of the model's claims overruled"
     )
 
 

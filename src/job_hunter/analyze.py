@@ -16,7 +16,7 @@ def _result(score: int | None, checks, profile_name: str) -> str:
     text = f"fit {score} against the {profile_name} resume ({fit.tally(checks)})"
     dropped = fit.thrown_out(checks)
     if dropped:
-        text += f"; {dropped} claim{'s' if dropped != 1 else ''} without a real resume passage thrown out"
+        text += f"; {dropped} of the model's claims overruled"
     return text
 
 

@@ -84,6 +84,28 @@ class FitJudgements(BaseModel):
     judgements: list[Judgement] = Field(description="One entry for every numbered requirement, in the list's order.")
 
 
+Area = Literal[
+    "ai", "software", "data", "cloud", "math", "research", "communication",
+    "customer", "leadership", "strategy", "domain", "education", "other",
+]
+
+
+class SkillMatch(BaseModel):
+    """Which of the user's listed skills one requirement is about. The model judges nothing else."""
+
+    number: int = Field(description="The requirement's number from the list.")
+    requirement: str = Field(description="The requirement, copied from the list.")
+    area: Area = Field(description="The one area this requirement belongs to, from the list of areas.")
+    skill_ids: list[str] = Field(
+        description="Ids of the listed skills that are this requirement itself, at most 3, best first. "
+                    "An empty list if none is."
+    )
+
+
+class SkillMatches(BaseModel):
+    matches: list[SkillMatch] = Field(description="One entry for every numbered requirement, in the list's order.")
+
+
 class RequirementCheck(BaseModel):
     """One requirement after the code has checked the model's evidence against the resume."""
 
@@ -91,6 +113,7 @@ class RequirementCheck(BaseModel):
     required: bool  # a must-have (True) or a nice-to-have (False)
     verdict: Verdict  # what counts toward the score; never better than the evidence supports
     evidence: str = ""  # the resume passage, confirmed to be in the resume
+    skill: str = ""  # the skill from skills.yaml that earned the credit, when scoring by skills
     claimed: Verdict | None = None  # the model's own verdict; None if it gave no answer
     note: str = ""  # why the code overrode the model, if it did
 

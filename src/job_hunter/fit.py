@@ -8,7 +8,10 @@ keeps the resume's own wording of it, and computes the score from the tally.
 
 from __future__ import annotations
 
-from .models import FitJudgements, PostingFacts, RequirementCheck
+import re
+
+from .models import FitJudgements, PostingFacts, RequirementCheck, SkillMatches
+from .skills import LEVEL_RANK, Skill
 from .text import find_passage, plain_words
 
 MUST_WEIGHT = 3  # a required item counts three times as much as a preferred one
@@ -65,6 +68,80 @@ def check_requirements(facts: PostingFacts, answer: FitJudgements, resume: str) 
     return checks
 
 
+LEVEL_VERDICT = {"expert": "met", "core": "met", "working": "partly", "exposure": "missing"}
+_YEARS = re.compile(r"(\d+(?:\.\d+)?)\s*\+?\s*(?:or more\s+|plus\s+)?(?:years?|yrs?)\b", re.I)
+
+
+def years_asked(requirement: str) -> float:
+    """The years of experience a requirement asks for, read from its own words; 0 if none.
+
+    "3-5 years" asks for 3. The code reads this, not the model, so it cannot be misread kindly.
+    """
+    ranges = re.search(r"(\d+(?:\.\d+)?)\s*(?:-|–|to)\s*\d+(?:\.\d+)?\s*\+?\s*(?:years?|yrs?)\b", requirement, re.I)
+    if ranges:
+        return float(ranges.group(1))
+    found = _YEARS.search(requirement)
+    return float(found.group(1)) if found else 0.0
+
+
+def _years_text(years: float) -> str:
+    return f"{years:g} year" + ("" if years == 1 else "s")
+
+
+def check_with_skills(facts: PostingFacts, answer: SkillMatches, skills: list[Skill]) -> list[RequirementCheck]:
+    """Score each requirement from the user's own skills list.
+
+    The model only names the skills a requirement is about and the requirement's area. The
+    code keeps a skill only if it is listed for that area (so teaching never counts toward
+    software engineering), takes the strongest one, turns its level into a verdict, and caps
+    the verdict when the requirement asks for more years than the list shows.
+    """
+    by_id = {s.id: s for s in skills}
+    items = requirements(facts)
+    by_text = {plain_words(text): index for index, (text, _) in enumerate(items)}
+    checks = [
+        RequirementCheck(requirement=text, required=required, verdict="missing",
+                         note="The model gave no answer for this one.")
+        for text, required in items
+    ]
+    answered: set[int] = set()
+    for match in answer.matches:
+        index = by_text.get(plain_words(match.requirement), match.number - 1)
+        if not 0 <= index < len(items) or index in answered:
+            continue
+        answered.add(index)
+        check = checks[index]
+        check.note = ""
+        named = [by_id[i] for i in dict.fromkeys(match.skill_ids) if i in by_id]
+        if not named:
+            check.claimed = "missing"
+            continue
+        strongest = lambda group: max(group, key=lambda s: (LEVEL_RANK[s.level], s.years))
+        check.claimed = LEVEL_VERDICT[strongest(named).level]
+        usable = [s for s in named if match.area in s.areas]
+        if not usable:
+            names = ", ".join(s.id for s in named)
+            check.note = f"Matched to {names}, which your skills list does not count toward {match.area} requirements."
+            continue
+        best = strongest(usable)
+        verdict = LEVEL_VERDICT[best.level]
+        check.skill = best.id
+        check.evidence = best.evidence
+        if verdict == "missing":
+            check.note = f"{best.name}: listed as exposure only."
+            continue
+        asked = years_asked(check.requirement)
+        have = max(s.years for s in usable)
+        if asked and have < asked / 2:
+            check.note = f"Asks for {_years_text(asked)}; your list shows {_years_text(have)}."
+            continue
+        if asked and have < asked and verdict == "met":
+            verdict = "partly"
+            check.note = f"Asks for {_years_text(asked)}; your list shows {_years_text(have)}."
+        check.verdict = verdict
+    return checks
+
+
 def fit_score(checks: list[RequirementCheck]) -> int | None:
     """0 to 100 from the tally, or None when there is nothing to count."""
     total = sum(MUST_WEIGHT if c.required else NICE_WEIGHT for c in checks)
@@ -75,7 +152,7 @@ def fit_score(checks: list[RequirementCheck]) -> int | None:
 
 
 def thrown_out(checks: list[RequirementCheck]) -> int:
-    """How many of the model's met or partly claims had no real resume passage behind them."""
+    """How many of the model's met or partly claims the code overruled to missing."""
     return sum(c.claimed in ("met", "partly") and c.verdict == "missing" for c in checks)
 
 

@@ -23,6 +23,7 @@ from .ingest import ingest
 from .llm import LLMError, build_analyst, build_backend
 from .rocketreach import RocketReach
 from .search import SerpApi
+from .skills import load_skills
 
 
 def _clip(value: str, width: int) -> str:
@@ -64,8 +65,14 @@ def cmd_analyze(args, config: Config, db: Database) -> int:
     for profile in config.resume_profiles():
         if not profile.read():
             print(f"No resume at {profile.path}: postings it applies to will be read but not scored for fit.")
-    analyst = build_analyst(config.llm)
-    print(f"Reading postings with {analyst.parse_model} and checking resumes with {analyst.fit_model} "
+    try:
+        skills = load_skills(config.skills_path)
+    except ValueError as exc:
+        print(f"Your skills list has a problem: {exc}")
+        return 1
+    analyst = build_analyst(config.llm, skills)
+    basis = f"your skills list ({len(skills)} skills in {config.skills_path})" if skills else "resume quotes"
+    print(f"Reading postings with {analyst.parse_model} and scoring fit from {basis} with {analyst.fit_model} "
           f"({config.llm.provider}).")
     try:
         done, failed = analyze_step.analyze_jobs(db, analyst, config, args.limit, rescore=args.rescore)
@@ -110,6 +117,8 @@ def _print_fit(analysis, score: int | None, resume_name: str) -> None:
         print(f"\n{heading}:")
         for check in group:
             print(f"  {'[' + check.verdict + ']':<9} {check.requirement}")
+            if check.skill:
+                print(f"            skill: {check.skill}")
             if check.evidence:
                 print(f"            resume: \"{check.evidence}\"")
             if check.note:

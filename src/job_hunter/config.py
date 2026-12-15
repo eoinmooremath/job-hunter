@@ -133,6 +133,9 @@ class Config(BaseModel):
     database: str = "data/job_hunter.db"
     resume_path: str = "data/master_resume.md"  # used only when `resumes` is empty
     resumes: list[ResumeProfile] = Field(default_factory=list)
+    # Your skills with your own levels and years. When the file exists, fit is scored from it
+    # (see skills.py); otherwise from quotes of the resume.
+    skills_path: str = "data/skills.yaml"
     searches: list[Search] = Field(default_factory=list)
     filters: Filters = Field(default_factory=Filters)
     watchlist: list[WatchEntry] = Field(default_factory=list)
