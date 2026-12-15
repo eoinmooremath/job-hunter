@@ -426,9 +426,8 @@ class Filler:
         return Answer(field=field, value=wanted, source=source, note=note)
 
     def _custom(self, field: FormField) -> Answer | None:
-        label = field.label.lower()
         for entry in self.me.answers:
-            hit = next((m for m in entry.match if m.strip() and m.lower() in label), None)
+            hit = entry.matches(field.label)
             if hit:
                 note = f'From your answers in applicant.yaml (matched "{hit}").' + (f" {entry.note}" if entry.note else "")
                 return self._value(field, entry.answer, "profile", note)

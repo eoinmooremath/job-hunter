@@ -36,11 +36,22 @@ class WorkAuthorization(BaseModel):
 
 
 class CustomAnswer(BaseModel):
-    """An answer the user wrote for a kind of question, chosen when the label contains any of `match`."""
+    """An answer the user wrote for a kind of question, chosen when the label contains any of `match`
+    (or, with `exact`, when the label is one of them, ignoring case and spacing)."""
 
     match: list[str]
     answer: str
     note: str = ""
+    exact: bool = False   # set on answers saved from a form, so "Email" matches only "Email"
+
+    def matches(self, label: str) -> str | None:
+        """The `match` entry that fits this label, if any."""
+        plain = " ".join(label.lower().split())
+        for m in self.match:
+            want = " ".join(m.lower().split())
+            if want and (plain == want if self.exact else want in plain):
+                return m
+        return None
 
 
 class Demographics(BaseModel):

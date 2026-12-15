@@ -30,11 +30,36 @@
       {{ who_badge(e.contact_role, e.contact_relation) }}
       {% if c.contact and c.contact.title %}<span class="muted">{{ c.contact.title }}</span>{% endif %}
     </div>
-    <div>{{ e.company }} · <a href="/jobs/{{ e.job_id }}">{{ e.job_title }}</a></div>
+    <div>{{ e.company }} · <a href="/jobs/{{ e.job_id }}">{{ e.job_title }}</a>
+      {% for j in c.also %}<span class="muted">+</span> <a href="/jobs/{{ j.id }}">{{ j.title }}</a>{% endfor %}
+      {% if c.also %}<span class="badge">one email, {{ c.also|length + 1 }} roles</span>{% endif %}</div>
     <div class="muted small">draft #{{ e.id }} · {{ e.variant }} · {{ e.resume or 'default' }} resume · written by {{ e.model }}
       {% if e.file_path %}· <code>{{ e.file_path }}</code>{% endif %}</div>
   </header>
   {{ person_ui.panel(c.person, c.contact) }}
+  {% set ap = c.application %}
+  <div class="apply-strip">
+    <span class="muted">Application:</span>
+    {% if ap and ap.row.status == 'submitted' %}
+      <a href="/applications/{{ ap.row.id }}">packet #{{ ap.row.id }}</a>
+      <span class="badge app-submitted">{{ ap.label }}</span>
+    {% elif ap %}
+      {% if ap.row.apply_url|safe_url %}
+      <form method="post" action="/applications/{{ ap.row.id }}/fill" class="inline">
+        <input type="hidden" name="back" value="review"><input type="hidden" name="email_id" value="{{ e.id }}">
+        <button type="submit" class="primary small-btn">Open and fill the application</button></form>
+      {% endif %}
+      <a href="/applications/{{ ap.row.id }}">review packet #{{ ap.row.id }}</a>
+      <span class="badge app-{{ ap.row.status }}">{{ ap.label }}</span>
+      {% if ap.left %}<span class="muted small">{{ ap.left }} question{{ '' if ap.left == 1 else 's' }} left for you</span>{% endif %}
+    {% else %}
+      <form method="post" action="/jobs/{{ e.job_id }}/apply" class="inline">
+        <input type="hidden" name="back" value="review"><input type="hidden" name="email_id" value="{{ e.id }}">
+        <button type="submit" class="secondary small-btn">Prepare the application</button></form>
+      <span class="muted small">not prepared yet</span>
+    {% endif %}
+    <span class="muted small">· it fills the real form in a new window; you press Submit</span>
+  </div>
 
   {% if c.problem %}<div class="flash err">{{ c.problem }}</div>{% endif %}
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
@@ -116,6 +117,9 @@ ADDED_COLUMNS = [
     ("emails", "message_id", "TEXT NOT NULL DEFAULT ''"),        # the Message-ID header it was sent with
     ("emails", "outcome", "TEXT NOT NULL DEFAULT ''"),           # set by hand: see OUTCOMES
     ("emails", "send_error", "TEXT NOT NULL DEFAULT ''"),        # why the last attempt failed
+    # Other jobs at the same company the email also names (JSON list of job ids): one cold email
+    # per person, even when they were found for several postings (drafting.fold_shared_contacts).
+    ("emails", "also_jobs", "TEXT NOT NULL DEFAULT '[]'"),
     # Who a contact is to the opening (people.py): manager | director | executive | recruiter | peer | ...
     ("contacts", "relation", "TEXT NOT NULL DEFAULT ''"),
     ("contacts", "title_source", "TEXT NOT NULL DEFAULT ''"),    # profile: read from their LinkedIn profile
@@ -437,6 +441,29 @@ class Database:
         if limit:
             sql += f" LIMIT {int(limit)}"
         return self.conn.execute(sql, args).fetchall()
+
+    def shared_contacts(self, statuses: tuple[str, ...]) -> list[sqlite3.Row]:
+        """Contacts with no email of their own whose address already has one about a different job
+        at the same company: the person was found again for another posting there. One row per
+        (contact, that email), oldest email first."""
+        marks = ", ".join("?" for _ in statuses)
+        return self.conn.execute(
+            "SELECT c.id AS contact_id, c.name, c.email AS address, c.job_id AS new_job_id, "
+            "e.id AS email_id, e.status AS email_status, e.job_id AS email_job_id, e.also_jobs, e.sent_at, "
+            "e.file_path FROM contacts c JOIN jobs jc ON jc.id = c.job_id "
+            "JOIN emails e ON lower(e.to_email) = lower(c.email) AND e.status != 'rejected' "
+            "JOIN jobs je ON je.id = e.job_id "
+            f"WHERE c.email != '' AND c.do_not_contact = 0 AND c.email_status IN ({marks}) "
+            "AND e.job_id != c.job_id AND lower(je.company) = lower(jc.company) "
+            "AND NOT EXISTS (SELECT 1 FROM emails o WHERE o.contact_id = c.id) "
+            "ORDER BY e.id", list(statuses)).fetchall()
+
+    def set_also_jobs(self, email_id: int, job_ids: list[int], body: str | None = None,
+                      warnings: str | None = None) -> None:
+        self.conn.execute("UPDATE emails SET also_jobs = ?, body = COALESCE(?, body), "
+                          "warnings = COALESCE(?, warnings) WHERE id = ?",
+                          (json.dumps(job_ids), body, warnings, email_id))
+        self.conn.commit()
 
     def add_email(self, job_id: int, contact_id: int, to_email: str, variant: str, model: str,
                   subject: str, body: str, warnings: str, evidence: str, resume: str = "") -> int:

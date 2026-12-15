@@ -135,6 +135,7 @@ differences of case, punctuation and word endings.
 
 ```powershell
 uv run job-hunter ingest      # fetch postings from every enabled source
+uv run job-hunter add <link>  # add one Ashby, Greenhouse or Lever posting by its link
 uv run job-hunter analyze     # read new postings and check your resume against each
 uv run job-hunter skills      # your skills list as a tree, every link checked against your resumes
 uv run job-hunter jobs        # list jobs, best fit first
@@ -245,6 +246,20 @@ The experiment: `outreach.variants` lists two versions with the same paragraphs 
 order (the note on how the email was produced comes late or early). Each new contact gets
 whichever version has been used least among contacts in the same role, so hiring managers and
 recruiters are each split evenly.
+
+### Several jobs at one company
+
+Each person gets one cold email, however many postings at a company they were found for. The
+people found only for one role (each role's own hiring manager, say) get an email about that role
+alone. Someone found for two (often the recruiter) keeps the email they already have:
+
+- If it is still a draft, it gains one line before the closing, "I have also applied for your
+  <role> (<link>) opening." Your edits to the draft are kept. It is marked to check, and the
+  review card shows "one email, 2 roles". A redraft keeps the line.
+- If it is approved, it is left alone, and the draft run says it does not name the new role. To
+  have both in one email, move it back to review and draft it again.
+- If it was sent, no second cold email is written. The run says to mention the new role if they
+  reply, or in a follow-up.
 
 ## The dashboard
 
@@ -406,8 +421,21 @@ rebuild the packet after (`job-hunter apply <id> --rebuild`).
 
 ### Filling the real form in a browser
 
-"Open and fill the real form" on a packet's page (or `job-hunter fill <packet id>`) opens the
-posting's own form in a new Edge or Chrome window that you can see, using Playwright. It then:
+"Open and fill the application" on a review-queue card or a packet's page (or `job-hunter fill
+<packet id>`) opens the posting's own form in a new tab of the job-hunter browser window, using
+Playwright. The first fill opens that window, in your default browser. Playwright can drive
+Chromium browsers only (Chrome, Edge, Brave, Vivaldi, Chromium); with another default, such as
+Firefox, it uses Chrome, or Edge. `--browser chrome|msedge|<path>` picks one. Every later fill
+opens a tab in the same window. The window has its own profile in `data/browser/`, kept between
+runs, so a job-board sign-in made there lasts, and it stays open after a fill ends. It listens
+for the fills on a debugging port on this machine only (9333).
+
+It cannot be a tab of your everyday browser window: Chrome and Edge refuse remote control of your
+main profile. Nor can the form be filled inside the dashboard: a browser does not let one site type
+into another site's page.
+
+The panel on the right shows as soon as the page opens and follows the filling field by field
+("Filling in the form… 7 of 18 fields", then "Asking the local model…" if it is needed). It then:
 
 1. Types every answer that has a value, picks options in drop-downs (including the searchable ones
    Greenhouse uses), ticks boxes, and attaches the resume and cover letter files.
@@ -418,9 +446,19 @@ posting's own form in a new Edge or Chrome window that you can see, using Playwr
    points at a control: the value is still the packet's. The code refuses a control of the wrong
    kind (a file into a text box), one already filled, or one used twice. `--no-model` turns this
    off.
-3. Outlines filled fields in green and fields left for you in amber, and docks a panel on the
-   right of the page. The panel lists the attachments, what is left for you (with why), and what
-   was filled (with where each answer came from).
+3. Outlines filled fields in green and fields left for you in amber. The panel lists what is left
+   for you first (click one to jump to it; each shows what you have entered so far), then the
+   files, then what was filled (with where each answer came from).
+   Each file has an **Open** button that shows it in a new tab beside the form.
+   **Remember my answers** saves what you enter in the amber fields, and in any filled field you
+   change, to `data/applicant.yaml`. Tick **save automatically** to have each answer saved once it
+   has stayed the same for two seconds; that setting is kept in `data/browser/panel.json`.
+   Voluntary questions (gender, race, veteran status, disability, pronouns) go under
+   `demographics`. Others become `answers` entries that match that exact question only
+   (`exact: true`), so a saved "Email" is not used for "Email me updates?". The next packet fills
+   them in. Every field is ticked to be remembered except long written answers, which are often
+   about one job. The file keeps its comments, and it is checked after saving (a bad save is
+   undone).
 4. Stops there. It never submits: no code clicks a submit button, presses Enter in a field, or
    sends a request of its own, and a test fails the build if that changes. These boards run bot
    checks (reCAPTCHA, Turnstile, hCaptcha). Those are yours, and nothing here touches them.

@@ -153,7 +153,8 @@ def create_app(db_path: str | Path, config_path: str | Path = "config.yaml", raw
                clock: Callable[[], datetime] | None = None, banner: str = "",
                imap_factory: Callable[[], ContextManager[imaplib.IMAP4]] | None = None,
                gmail_links: bool | None = None, writer_factory: Callable[[], tuple] | None = None,
-               fill_launcher: Callable[[int], None] | None = None) -> FastAPI:
+               fill_launcher: Callable[[int], None] | None = None,
+               build_launcher: Callable[[int], Path] | None = None) -> FastAPI:
     """Build the dashboard.
 
     `raw_config` (tests) replaces reading `config_path`; otherwise config.yaml is read again on
@@ -165,6 +166,7 @@ def create_app(db_path: str | Path, config_path: str | Path = "config.yaml", raw
     `writer_factory` (tests) returns (backend, model) for model-written cover letters, in place of
     the `llm` settings in config.yaml.
     `fill_launcher` (tests) replaces opening the browser window that fills a packet's real form.
+    `build_launcher` (tests) replaces building a job's application packet in the background.
     """
 
     def launch_fill(app_id: int) -> None:
@@ -175,7 +177,21 @@ def create_app(db_path: str | Path, config_path: str | Path = "config.yaml", raw
         subprocess.Popen([sys.executable, "-m", "job_hunter.applying.browser", str(app_id), "--db", str(db_path),
                           "--config", str(config_path)])
 
+    def launch_build(job_id: int) -> Path:
+        """Build a job's packet in a separate process (it fetches the form and may ask the model)."""
+        import subprocess
+        import sys
+
+        log = Path(db_path).parent / "applications" / f"build-job-{job_id}.log"
+        log.parent.mkdir(parents=True, exist_ok=True)
+        code = "import sys; from job_hunter.cli import main; raise SystemExit(main(sys.argv[1:]))"
+        with log.open("w", encoding="utf-8") as out:
+            subprocess.Popen([sys.executable, "-c", code, "--config", str(config_path), "apply", str(job_id)],
+                             stdout=out, stderr=subprocess.STDOUT)
+        return log
+
     fill = fill_launcher or launch_fill
+    build = build_launcher or launch_build
     app = FastAPI(title="job-hunter", docs_url=None, redoc_url=None, openapi_url=None)
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
     templates = Jinja2Templates(directory=HERE / "templates")
@@ -455,6 +471,22 @@ def create_app(db_path: str | Path, config_path: str | Path = "config.yaml", raw
     def review(request: Request, company: str = "", db: Database = Depends(get_db)):
         cards = []
         drafts = db.emails("draft")
+        packets_by_job: dict[int, dict | None] = {}
+
+        def application_view(job_id: int) -> dict | None:
+            """The job's live packet for the card's apply strip, read once per job."""
+            if job_id not in packets_by_job:
+                app_row = db.live_application_for_job(job_id)
+                view = None
+                if app_row is not None:
+                    try:
+                        left = len(packets.load_packet(app_row).needs_you())
+                    except ValueError:
+                        left = None
+                    view = {"row": app_row, "left": left, "label": packets.STATUS_LABELS.get(app_row["status"],
+                                                                                               app_row["status"])}
+                packets_by_job[job_id] = view
+            return packets_by_job[job_id]
         companies = sorted({r["company"] for r in drafts}, key=str.lower)
         company_counts = {name: sum(1 for r in drafts if r["company"] == name) for name in companies}
         for row in drafts:
@@ -465,6 +497,9 @@ def create_app(db_path: str | Path, config_path: str | Path = "config.yaml", raw
             cards.append({"row": row, "subject": subject, "body": body, "problem": problem, "contact": contact,
                           "person": person_view(db, contact, db.job(row["job_id"])),
                           "fingerprint": file_fingerprint(row), "attach": attachment_view(db, row),
+                          "application": application_view(row["job_id"]),
+                          "also": [j for j in (db.job(i) for i in json.loads(row["also_jobs"] or "[]")) if j]
+                          if "also_jobs" in row.keys() else [],
                           "warnings": read_json_list(row["warnings"]), "evidence": read_json_list(row["evidence"])})
         current = settings()
         return render(request, db, "review.html", cards=cards, resume_options=resume_options(db),
@@ -697,19 +732,46 @@ def create_app(db_path: str | Path, config_path: str | Path = "config.yaml", raw
             return redirect(f"/applications/{app_id}", err=str(exc))
         return redirect(f"/applications/{app_id}", msg=f"Packet {app_id} needs review again.")
 
+    def back_to(back: str, email_id: int, fallback: str) -> tuple[str, str | None]:
+        """Where a button on a review card returns: the card itself, or the given page."""
+        if back == "review":
+            return "/review", (f"email-{email_id}" if email_id else None)
+        return fallback, None
+
     @app.post("/applications/{app_id}/fill")
-    def application_fill(app_id: int, db: Database = Depends(get_db)):
+    def application_fill(app_id: int, back: str = Form(""), email_id: int = Form(0),
+                         db: Database = Depends(get_db)):
         row = application_or_404(db, app_id)
+        target, anchor = back_to(back, email_id, f"/applications/{app_id}")
         if row["status"] in ("submitted", "rejected"):
-            return redirect(f"/applications/{app_id}", err=f"Packet {app_id} is {row['status']}.")
+            return redirect(target, err=f"Packet {app_id} is {row['status']}.", anchor=anchor)
         if not safe_url(row["apply_url"]):
-            return redirect(f"/applications/{app_id}", err="This packet has no link to the real form.")
+            return redirect(target, err="This packet has no link to the real form.", anchor=anchor)
         try:
             fill(app_id)
         except Exception as exc:  # no browser, no Playwright: say so on the page
-            return redirect(f"/applications/{app_id}", err=f"Could not open the browser: {exc}")
-        return redirect(f"/applications/{app_id}", msg="Opening the real form in a new browser window and filling it. "
-                        "Nothing will be submitted: check it, answer what is left, and press Submit yourself.")
+            return redirect(target, err=f"Could not open the browser: {exc}", anchor=anchor)
+        return redirect(target, msg="Opening the real form in a new browser window: it appears in a few seconds, "
+                        "with a panel on the right that follows the filling (about 10 to 20 seconds). Nothing will be "
+                        "submitted: check it, answer what is left, and press Submit yourself.",
+                        anchor=anchor)
+
+    @app.post("/jobs/{job_id}/apply")
+    def job_build_packet(job_id: int, back: str = Form(""), email_id: int = Form(0),
+                         db: Database = Depends(get_db)):
+        if db.job(job_id) is None:
+            raise HTTPException(404, f"No job with id {job_id}")
+        target, anchor = back_to(back, email_id, f"/jobs/{job_id}")
+        existing = db.live_application_for_job(job_id)
+        if existing is not None:
+            return redirect(target, err=f"Job {job_id} already has packet #{existing['id']}.", anchor=anchor)
+        try:
+            log = build(job_id)
+        except Exception as exc:
+            return redirect(target, err=f"Could not start building the packet: {exc}", anchor=anchor)
+        return redirect(target, msg=f"Preparing the application for job {job_id} in the background: it reads the "
+                        f"form from the job board and fills in what it can. Reload in a minute or two (progress: "
+                        f"{log}). Nothing is submitted.", anchor=anchor)
 
     @app.post("/applications/{app_id}/submitted")
     def application_submitted(app_id: int, submitted_on: str = Form(""), db: Database = Depends(get_db)):

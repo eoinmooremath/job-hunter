@@ -209,6 +209,80 @@ def test_create_drafts_writes_files_and_skips_who_it_should(tmp_path):
     assert create_drafts(db, cfg, drafter, log=lambda _: None).created == 0
 
 
+def second_job(db: Database, company: str, title: str, people: list[tuple]) -> int:
+    job_id, _ = db.upsert_job(JobPosting(source="test", source_id=f"{company}-2", company=company, title=title,
+                                         location="Remote", description="y", url=f"https://jobs.example.com/{company}/2"))
+    db.save_analysis(job_id, "parse-model", JobAnalysis(
+        summary="Ops role.", responsibilities=[], must_haves=["Automation"], nice_to_haves=[], seniority="staff",
+        team="Data", reports_to="", hiring_manager_titles=[], recruiter_titles=[], named_contacts=[]), 70)
+    for name, role, email, status, blocked in people:
+        db.save_contact(job_id, Candidate(name=name, title=role, email=email, email_status=status),
+                        role, 90, "test", "hunter", do_not_contact=blocked)
+    return job_id
+
+
+def test_a_person_found_for_two_jobs_gets_one_email_naming_both(tmp_path):
+    cfg, db, backend, drafter = make(tmp_path)
+    seed(db, "Ramp", [("Drew Pinta", "hiring_manager", "drew@ramp.com", "valid", False),
+                      ("Aaron White", "recruiter", "aaron@ramp.com", "valid", False)])
+    create_drafts(db, cfg, drafter, log=lambda _: None)
+    aaron = next(e for e in db.emails() if e["contact_name"] == "Aaron White")
+    path = Path(aaron["file_path"])
+    path.write_text(path.read_text(encoding="utf-8").replace("Hi Aaron,", "Hi Aaron, (edited)"), encoding="utf-8")
+
+    ops = second_job(db, "Ramp", "AI Operations Lead", [
+        ("Aaron White", "recruiter", "Aaron@ramp.com", "valid", False),   # the same recruiter
+        ("Kim Ops", "hiring_manager", "kim@ramp.com", "valid", False)])   # the new role's own manager
+    report = create_drafts(db, cfg, drafter, log=lambda _: None)
+    assert report.created == 1  # Kim only: Aaron is not written to twice
+    emails = {e["contact_name"]: e for e in db.emails()}
+    assert len([e for e in db.emails() if e["contact_name"] == "Aaron White"]) == 1
+    assert emails["Kim Ops"]["job_id"] == ops
+    aaron = db.email(aaron["id"])
+    assert json.loads(aaron["also_jobs"]) == [ops]
+    line = "I have also applied for your AI Operations Lead (https://jobs.example.com/Ramp/2) opening."
+    text = path.read_text(encoding="utf-8")
+    assert "Hi Aaron, (edited)" in text and line in text  # the edit is kept and the line added
+    assert line in aaron["body"] and "also names the AI Operations Lead role" in aaron["warnings"]
+    assert parse_file(text)[1].index(line) < parse_file(text)[1].index("Jordan Avery")
+    assert "Drew Pinta" not in report.notes[0] and "now names both" in report.notes[0]
+    # Nothing new on a second run, and the line is not added twice.
+    again = create_drafts(db, cfg, drafter, log=lambda _: None)
+    assert again.created == 0 and not again.notes
+    assert path.read_text(encoding="utf-8").count(line) == 1
+
+
+def test_an_email_already_sent_is_left_alone(tmp_path):
+    cfg, db, _, drafter = make(tmp_path)
+    seed(db, "Ramp", [("Aaron White", "recruiter", "aaron@ramp.com", "valid", False)])
+    create_drafts(db, cfg, drafter, log=lambda _: None)
+    email = db.emails()[0]
+    approve(db, email["id"])
+    body = db.email(email["id"])["body"]
+    second_job(db, "Ramp", "AI Operations Lead", [("Aaron White", "recruiter", "aaron@ramp.com", "valid", False)])
+    report = create_drafts(db, cfg, drafter, log=lambda _: None)
+    assert report.created == 0 and "is approved and does not name AI Operations Lead" in report.notes[0]
+    assert db.email(email["id"])["body"] == body and db.email(email["id"])["also_jobs"] == "[]"
+    db.conn.execute("UPDATE emails SET status = 'sent', sent_at = '2026-12-01T10:00:00+00:00' WHERE id = ?",
+                    (email["id"],))
+    db.conn.commit()
+    report = create_drafts(db, cfg, drafter, log=lambda _: None)
+    assert "already emailed on 2026-12-01" in report.notes[0] and "no second cold email" in report.notes[0]
+
+
+def test_a_redraft_keeps_the_other_role(tmp_path):
+    from job_hunter.drafting import redraft
+    cfg, db, backend, drafter = make(tmp_path)
+    seed(db, "Ramp", [("Aaron White", "recruiter", "aaron@ramp.com", "valid", False)])
+    create_drafts(db, cfg, drafter, log=lambda _: None)
+    ops = second_job(db, "Ramp", "AI Operations Lead", [("Aaron White", "recruiter", "aaron@ramp.com", "valid", False)])
+    create_drafts(db, cfg, drafter, log=lambda _: None)
+    email = db.emails()[0]
+    redraft(db, cfg, drafter, email["id"], log=lambda _: None)
+    assert "I have also applied for your AI Operations Lead" in db.email(email["id"])["body"]
+    assert "do not mention them yourself" in backend.calls[-1]["user"] and ops
+
+
 def test_unconfirmed_addresses_are_drafted_only_when_allowed_and_carry_a_warning(tmp_path):
     cfg, db, _, drafter = make(tmp_path)
     seed(db, "Ramp", [("Stella Guess", "hiring_manager", "stella@ramp.com", "accept_all", False)])

@@ -176,15 +176,44 @@ def match_block(matches, posting: str, material: str, limit: int = 3) -> tuple[s
     return MATCH_HEADING + "\n\n" + "\n".join(lines), problems
 
 
+def also_line(jobs: list[Mapping]) -> str:
+    """The sentence naming the other roles at the same company that the person was also found for."""
+    named = [j for j in jobs if j is not None]
+    if not named:
+        return ""
+    def one(job: Mapping) -> str:
+        url = job["url"] or job["apply_url"] or ""
+        return f"{job['title']} ({url})" if url else job["title"]
+    if len(named) == 1:
+        return f"I have also applied for your {one(named[0])} opening."
+    return ("I have also applied for your " + ", ".join(one(j) for j in named[:-1])
+            + f" and {one(named[-1])} openings.")
+
+
+def insert_also(body: str, line: str, closing: str) -> str:
+    """Put the also-applied line into a finished body (edits kept): before the closing line, or
+    else before the signature."""
+    if not line or line in body:
+        return body
+    closing = closing.strip()
+    if closing and closing in body:
+        at = body.index(closing)
+        return body[:at] + line + "\n\n" + body[at:]
+    parts = body.rstrip().rsplit("\n\n", 1)
+    return f"{parts[0]}\n\n{line}\n\n{parts[1]}" if len(parts) == 2 else f"{body.rstrip()}\n\n{line}"
+
+
 def assemble(draft: EmailDraft, first_name: str, variant: str, sender: SenderSettings,
-             outreach: OutreachSettings, match_text: str = "") -> str:
+             outreach: OutreachSettings, match_text: str = "", also_text: str = "") -> str:
     disclosure = outreach.disclosure.strip()
     if disclosure and sender.process_url:
         disclosure += f" The code is at {sender.process_url}"
+    fit = match_text or _clean(draft.fit)
     blocks = {
         "opening": _clean(draft.opening),
         # The checked side-by-side list replaces the fit paragraph when there are two pairs or more.
-        "fit": match_text or _clean(draft.fit),
+        # The other roles at the company the person was also found for follow it.
+        "fit": f"{fit}\n\n{also_text}" if also_text and fit else (also_text or fit),
         "disclosure": disclosure,
         "closing": f"{outreach.closing.strip()} {contact_line(sender)}".strip(),
         "opt_out": outreach.opt_out.strip(),
@@ -255,7 +284,8 @@ class Drafter:
         self.outreach = outreach
 
     def write(self, job: Mapping, analysis: JobAnalysis, contact: Mapping, variant: str,
-              resume: str, self_title: str = "", lead_brief: str = "", projects: str = "") -> Draft:
+              resume: str, self_title: str = "", lead_brief: str = "", projects: str = "",
+              also_jobs: list[Mapping] = ()) -> Draft:
         """Draft one email from `resume`, the version chosen for this job, the sender's project
         write-ups, and the contact's lead brief (see leads.for_drafting) when there is one."""
         resume = resume.strip()
@@ -278,6 +308,10 @@ class Drafter:
             bullets("What the person will do:", analysis.responsibilities),
             f"<posting>\n{posting[:POSTING_CHARS]}\n</posting>" if posting else "",
             f"<lead_brief>\n{lead_brief.strip()}\n</lead_brief>" if lead_brief.strip() else "",
+            ("The sender has also applied for these roles at the same company: "
+             + "; ".join(j["title"] for j in also_jobs)
+             + ". A sentence naming them is added after your text; do not mention them yourself.")
+            if also_jobs else "",
         ]
         user = "\n\n".join(section for section in sections if section)
         system = f"{DRAFT_SYSTEM}\n\n<resume>\n{resume}\n</resume>"
@@ -288,7 +322,8 @@ class Drafter:
         material = f"{resume}\n\n{projects}".strip()
         match_text, match_problems = match_block(written.matches, posting, material) if posting else ("", [])
         first_name = contact["name"].split()[0]
-        body = assemble(written, first_name, variant, self.sender, self.outreach, match_text)
+        body = assemble(written, first_name, variant, self.sender, self.outreach, match_text,
+                        also_line(list(also_jobs)))
         # When the checked list replaces the fit paragraph, the reader never sees that paragraph:
         # check the words that go out, not the ones left behind.
         shown = written.model_copy(update={"fit": ""}) if match_text else written
@@ -426,7 +461,70 @@ def create_drafts(db: Database, config: Config, drafter: Drafter, job_id: int | 
         report.with_warnings += bool(draft.warnings)
         flag = f" ({len(draft.warnings)} to check)" if draft.warnings else ""
         log(f"  draft {email_id}: {label}, {profile.name} resume, {variant}{flag} -> {path}")
+    report.notes += fold_shared_contacts(db, config, statuses, log)
     return report
+
+
+def fold_shared_contacts(db: Database, config: Config, statuses: tuple[str, ...] = ("valid",),
+                         log: Callable[[str], None] = print) -> list[str]:
+    """One cold email per person per company. When someone found for a new posting already has an
+    email about another posting at the same company:
+
+    - still a draft: the draft gains a line naming the new role (your edits are kept) and a note
+      to check it;
+    - approved or sent: it is left as it is, and the returned notes say so. A second cold email
+      to the same person is never written.
+    """
+    notes, seen = [], set()
+    for row in db.shared_contacts(statuses):
+        key = (row["contact_id"], row["new_job_id"])
+        if key in seen:
+            continue
+        seen.add(key)
+        also = json.loads(row["also_jobs"] or "[]")
+        if row["new_job_id"] in also:
+            continue
+        new_job, old_job = db.job(row["new_job_id"]), db.job(row["email_job_id"])
+        if row["email_status"] in ("sent", "sending"):
+            when = (row["sent_at"] or "")[:10]
+            notes.append(f"{row['name']} was already emailed{' on ' + when if when else ''} about {old_job['title']}, "
+                         f"so no second cold email about {new_job['title']}. Mention it if they reply, or in a follow-up.")
+            continue
+        if row["email_status"] in ("approved", "failed"):
+            notes.append(f"Email #{row['email_id']} to {row['name']} ({old_job['title']}) is {row['email_status']} and "
+                         f"does not name {new_job['title']}. To have both in one email, move it back to review and "
+                         "draft again.")
+            continue
+        # A draft: name the new role in it.
+        also.append(row["new_job_id"])
+        line = also_line([db.job(j) for j in also])
+        email = db.email(row["email_id"])
+        old_line = also_line([db.job(j) for j in also[:-1]]) if len(also) > 1 else ""
+        body = email["body"].replace(old_line, line) if old_line and old_line in email["body"] else \
+            insert_also(email["body"], line, config.outreach.closing)
+        path = Path(row["file_path"]) if row["file_path"] else None
+        subject = email["subject"]
+        if path and path.is_file():  # the file holds your edits
+            text = path.read_text(encoding="utf-8")
+            try:
+                subject, file_body = parse_file(text)
+                body = file_body.replace(old_line, line) if old_line and old_line in file_body else \
+                    insert_also(file_body, line, config.outreach.closing)
+                head = text.partition("\n\nSubject: ")[0]
+                path.write_text(f"{head}\n# Also names: {new_job['title']} (job {new_job['id']}), added "
+                                f"because {row['name']} was found for that posting too.\n\nSubject: {subject}\n\n"
+                                f"{body}\n", encoding="utf-8")
+            except ValueError:
+                pass
+        warnings = json.loads(email["warnings"] or "[]")
+        warnings.append(f"This email now also names the {new_job['title']} role, since {row['name']} was found "
+                        "for that posting too. Check the line reads well where it sits.")
+        db.conn.execute("UPDATE emails SET subject = ? WHERE id = ?", (subject, row["email_id"]))
+        db.set_also_jobs(row["email_id"], also, body=body, warnings=json.dumps(warnings))
+        log(f"  draft {row['email_id']} to {row['name']} now also names {new_job['title']}")
+        notes.append(f"Draft #{row['email_id']} to {row['name']} now names both {old_job['title']} and "
+                     f"{new_job['title']}, instead of a second email.")
+    return notes
 
 
 def redraft(db: Database, config: Config, drafter: Drafter, email_id: int,
@@ -444,8 +542,9 @@ def redraft(db: Database, config: Config, drafter: Drafter, email_id: int,
         raise ValueError(f"job {row['job_id']} has no analysis")
     profile = config.resume_named(row["resume"] or db.analysis_resume(job["id"])) or config.pick_resume(job["title"])
     lead_text, sources, brief_note = lead_material(db, config, job, contact)
+    also = [db.job(j) for j in json.loads(row["also_jobs"] or "[]")] if "also_jobs" in row.keys() else []
     draft = drafter.write(job, analysis, contact, row["variant"], profile.read(), profile.title, lead_text,
-                          config.projects_text())
+                          config.projects_text(), also_jobs=[j for j in also if j is not None])
     draft.sources = sources
     if brief_note:
         draft.warnings.append(brief_note)

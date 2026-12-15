@@ -445,6 +445,27 @@ def cmd_apply(args, config: Config, db: Database) -> int:
     return 0
 
 
+def cmd_add(args, config: Config, db: Database) -> int:
+    from .applying import packets
+    from .applying.forms import FormError
+
+    with new_client() as client:
+        try:
+            job_id = packets.add_job_from_url(db, client, args.url)
+        except FormError as exc:
+            print(exc)
+            return 1
+    job = db.job(job_id)
+    others = [r for r in db.conn.execute("SELECT id, title FROM jobs WHERE lower(company) = lower(?) AND id != ?",
+                                         (job["company"], job_id))]
+    print(f"Job {job_id}: {job['company']}, {job['title']}")
+    if others:
+        print("  Other jobs at this company: " + "; ".join(f"#{r['id']} {r['title']}" for r in others))
+        print("  Anyone found for both gets one email naming both roles, never two.")
+    print(f"Next: job-hunter analyze, then job-hunter contacts --job {job_id}, then job-hunter draft --job {job_id}")
+    return 0
+
+
 def cmd_watch(args, config: Config, db: Database) -> int:
     added = db.add_company(args.ats, args.slug, args.name or "", origin="manual")
     print(f"{'Added' if added else 'Already watching'} {args.ats}/{args.slug}.")
@@ -564,6 +585,9 @@ def build_parser() -> argparse.ArgumentParser:
                    help="also check your resume again against every posting read earlier "
                         "(after changing a resume; the postings are not re-read)")
 
+    p = sub.add_parser("add", help="add one posting by its Ashby, Greenhouse or Lever link")
+    p.add_argument("url")
+
     p = sub.add_parser("skills", help="show your skills list and check its links against your resumes")
     p.add_argument("--short", action="store_true", help="one line per skill: no notes or resume lines")
 
@@ -588,7 +612,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("fill", help="open an application packet's real form in a browser window, filled in "
                                     "(never submits)")
     p.add_argument("id", type=int, help="the packet id (job-hunter apply prints it)")
-    p.add_argument("--browser", default="msedge", help="msedge or chrome")
+    p.add_argument("--browser", default="default",
+                   help="default (your default browser), chrome, msedge, or the path of a Chromium browser")
     p.add_argument("--no-model", action="store_true", help="place fields by fixed rules only")
 
     p = sub.add_parser("redraft", help="write drafts again in the current form, same person and version (sends nothing)")
@@ -637,7 +662,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 COMMANDS = {
     "ingest": cmd_ingest, "analyze": cmd_analyze, "skills": cmd_skills, "jobs": cmd_jobs, "show": cmd_show,
-    "contacts": cmd_contacts, "people": cmd_people, "watch": cmd_watch,
+    "contacts": cmd_contacts, "people": cmd_people, "watch": cmd_watch, "add": cmd_add,
     "draft": cmd_draft, "redraft": cmd_redraft, "fill": cmd_fill, "drafts": cmd_drafts, "approve": cmd_approve, "reject": cmd_reject,
     "watchlist": cmd_watchlist, "status": cmd_status,
 }

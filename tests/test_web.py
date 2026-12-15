@@ -113,6 +113,41 @@ def test_review_cards_show_who_the_person_is_and_filter_by_company(demo):
     assert "Analytics Engineer" in jobs and ">Examplify<" not in jobs
 
 
+def test_review_cards_prepare_and_fill_the_application(demo):
+    store = db(demo)
+    draft = store.emails("draft")[0]
+    job_id = draft["job_id"]
+    built, opened = [], []
+    c = TestClient(create_app(demo["db_path"], raw_config={}, env={}, clock=lambda: MONDAY_10AM,
+                              fill_launcher=opened.append,
+                              build_launcher=lambda j: built.append(j) or Path("build.log")))
+    card = c.get("/review").text.split(f'id="email-{draft["id"]}"')[1].split("<article")[0]
+    assert f'action="/jobs/{job_id}/apply"' in card and "Prepare the application" in card
+    made = c.post(f"/jobs/{job_id}/apply", data={"back": "review", "email_id": draft["id"]}, follow_redirects=False)
+    assert made.headers["location"].startswith("/review?msg=") and made.headers["location"].endswith(
+        f"#email-{draft['id']}") and built == [job_id]
+    app_id = store.add_application(job_id, "greenhouse", "https://jobs.example.com/x",
+                                   "https://jobs.example.com/x/apply", "", "", "", "{}")
+    card = c.get("/review").text.split(f'id="email-{draft["id"]}"')[1].split("<article")[0]
+    assert f'action="/applications/{app_id}/fill"' in card and "Open and fill the application" in card
+    again = c.post(f"/jobs/{job_id}/apply", data={"back": "review"}, follow_redirects=False)
+    assert "err=" in again.headers["location"] and built == [job_id]  # one packet per job
+    filled = c.post(f"/applications/{app_id}/fill", data={"back": "review", "email_id": draft["id"]},
+                    follow_redirects=False)
+    assert filled.headers["location"].startswith("/review?msg=") and opened == [app_id]
+    assert c.post("/jobs/999/apply").status_code == 404
+
+
+def test_a_review_card_shows_every_role_its_email_names(demo):
+    store = db(demo)
+    draft = store.emails("draft")[0]
+    other = next(j for j in demo["jobs"] if j != draft["job_id"])
+    store.conn.execute("UPDATE emails SET also_jobs = ? WHERE id = ?", (f"[{other}]", draft["id"]))
+    store.conn.commit()
+    card = client(demo).get("/review").text.split(f'id="email-{draft["id"]}"')[1].split("<article")[0]
+    assert f'href="/jobs/{other}"' in card and "one email, 2 roles" in card
+
+
 def test_campaign_page_shows_versions_settings_and_results(demo):
     raw = {"outreach": {"variants": ["disclosure_early"], "closing": "Happy to talk.", "max_words": 180},
            "sender": {"name": "Alex Demo", "phone": "555-0100", "process_url": "https://example.com/how"}}
