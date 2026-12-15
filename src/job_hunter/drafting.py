@@ -293,6 +293,11 @@ def create_drafts(db: Database, config: Config, drafter: Drafter, job_id: int | 
             if exc.fatal:
                 break
             continue
+        if contact["email_status"] == "accept_all":
+            draft.warnings.append(
+                f"{contact['email']} is a guess Hunter could not confirm: {job['company']}'s mail server "
+                "accepts every address, so a wrong one may bounce without anyone knowing."
+            )
         email_id = db.add_email(job["id"], contact["id"], contact["email"], variant, drafter.model,
                                 draft.subject, draft.body, json.dumps(draft.warnings), json.dumps(draft.evidence),
                                 resume=profile.name)

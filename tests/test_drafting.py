@@ -209,6 +209,20 @@ def test_create_drafts_writes_files_and_skips_who_it_should(tmp_path):
     assert create_drafts(db, cfg, drafter, log=lambda _: None).created == 0
 
 
+def test_unconfirmed_addresses_are_drafted_only_when_allowed_and_carry_a_warning(tmp_path):
+    cfg, db, _, drafter = make(tmp_path)
+    seed(db, "Ramp", [("Stella Guess", "hiring_manager", "stella@ramp.com", "accept_all", False)])
+    assert create_drafts(db, cfg, drafter, log=lambda _: None).created == 0  # off by default
+    cfg.contacts.allow_accept_all = True
+    report = create_drafts(db, cfg, drafter, log=lambda _: None)
+    assert (report.created, report.with_warnings) == (1, 1)
+    [email] = db.emails()
+    assert "stella@ramp.com is a guess Hunter could not confirm" in email["warnings"]
+    assert "CHECK BEFORE APPROVING" in Path(email["file_path"]).read_text(encoding="utf-8")
+    with pytest.raises(NeedsCheck):
+        approve(db, email["id"])
+
+
 def test_approval_takes_the_edited_file(tmp_path):
     cfg, db, _, drafter = make(tmp_path)
     seed(db, "Ramp", [("Drew Pinta", "hiring_manager", "drew@ramp.com", "valid", False)])
