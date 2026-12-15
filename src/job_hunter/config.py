@@ -16,6 +16,9 @@ class Search(BaseModel):
 
     keywords: str
     location: str = ""
+    # LinkedIn only: on-site, remote or hybrid; empty means all. LinkedIn's results do not say
+    # which a job is, so a search for remote jobs only is how remote jobs are recognised.
+    workplace_types: list[Literal["onsite", "remote", "hybrid"]] = Field(default_factory=list)
 
 
 class Filters(BaseModel):

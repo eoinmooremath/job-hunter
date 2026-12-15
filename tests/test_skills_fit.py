@@ -24,8 +24,26 @@ def facts(must=(), nice=()) -> PostingFacts:
     )
 
 
-def match(number, requirement, area, *ids) -> SkillMatch:
-    return SkillMatch(number=number, requirement=requirement, area=area, skill_ids=list(ids))
+def match(number, requirement, area, *ids, closeness=None) -> SkillMatch:
+    return SkillMatch(number=number, requirement=requirement, area=area, skill_ids=list(ids),
+                      closeness=closeness or ("same" if ids else "none"))
+
+
+def test_a_related_skill_earns_partly_at_most():
+    checks = fit.check_with_skills(facts(must=["Executive presentations", "Python"]), SkillMatches(matches=[
+        match(1, "Executive presentations", "communication", "teaching", closeness="related"),
+        match(2, "Python", "software", "java", closeness="related"),
+    ]), SKILLS)
+    assert [c.verdict for c in checks] == ["partly", "partly"]  # java is already only partly
+    assert "related, not the same" in checks[0].note
+
+
+def test_sales_requirements_cannot_be_met_by_client_work():
+    skills = SKILLS + [Skill(id="client", name="Client delivery", level="core", years=2, areas=["customer"])]
+    checks = fit.check_with_skills(facts(must=["Closing complex B2B deals"]), SkillMatches(matches=[
+        match(1, "Closing complex B2B deals", "sales", "client"),
+    ]), skills)
+    assert checks[0].verdict == "missing" and "does not count toward sales" in checks[0].note
 
 
 def test_levels_decide_the_verdict_not_the_model():

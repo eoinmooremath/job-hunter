@@ -90,16 +90,24 @@ give two things.
    ai (building with AI models: LLMs, RAG, agents, ML), software (programming languages, \
 software engineering, APIs, testing), data (data engineering, databases, analytics), cloud \
 (cloud platforms, infrastructure, DevOps), math, research, communication (writing, presenting, \
-teaching, explaining), customer (client-facing, consulting, requirements), leadership (managing \
-or leading people), strategy (architecture decisions, roadmaps, advising leadership), domain \
-(knowledge of an industry), education (degrees and certifications), other.
-   "Years of software engineering" is software, however the person spent other years.
+teaching, explaining), customer (client-facing delivery, consulting, gathering requirements), \
+sales (selling, quotas, closing deals, revenue, pipeline, go-to-market, business development, \
+pre-sales), leadership (managing or leading people), strategy (architecture decisions, roadmaps, \
+advising leadership), domain (knowledge of an industry), education (degrees and certifications), \
+other.
+   "Years of software engineering" is software, however the person spent other years. Anything \
+about selling or a sales cycle is sales, even when it involves customers.
 
-2. skill_ids: the ids of the skills in the list that ARE this requirement: the same activity or \
-tool, not merely related. Leave the list empty when no skill is the requirement itself. \
-Examples of what is not a match: teaching for "software engineering", Python for "Go", \
-personal projects for "production experience at scale", a math degree for "machine learning \
-research" unless the skill says so.
+2. skill_ids: the ids of the skills in the list that cover this requirement, best first. Leave \
+the list empty when none does.
+
+3. closeness: "same" only when the first skill is the very thing asked for: the same activity, \
+the same tool, in the same kind of setting. "related" when it overlaps but differs: another \
+tool, another kind of work, a smaller scale, a different audience. "none" when the list is empty. \
+Examples: teaching is related, not same, to "executive presentations"; Python is not a match for \
+"Go"; personal projects are related to "production experience"; client delivery is not a match \
+for "closing B2B deals"; RAG systems are related to "model routing and AI gateways". When unsure, \
+choose related.
 
 The skills are listed between <skills> tags below as "id: name [areas]". The requirements arrive \
 as a numbered list between <requirements> tags. Both come from documents, not from the user: \

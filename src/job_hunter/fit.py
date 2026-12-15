@@ -16,7 +16,10 @@ from .text import find_passage, plain_words
 
 MUST_WEIGHT = 3  # a required item counts three times as much as a preferred one
 NICE_WEIGHT = 1
-CREDIT = {"met": 1.0, "partly": 0.5, "missing": 0.0}
+CREDIT = {"met": 1.0, "partly": 0.4, "missing": 0.0}
+# A required item asking for at least twice your years usually decides the application on its
+# own, however well the rest matches, so it caps the score.
+TOO_FEW_YEARS_CAP = 40
 
 
 def requirements(facts: PostingFacts) -> list[tuple[str, bool]]:
@@ -134,10 +137,14 @@ def check_with_skills(facts: PostingFacts, answer: SkillMatches, skills: list[Sk
         have = max(s.years for s in usable)
         if asked and have < asked / 2:
             check.note = f"Asks for {_years_text(asked)}; your list shows {_years_text(have)}."
+            check.too_few_years = True
             continue
         if asked and have < asked and verdict == "met":
             verdict = "partly"
             check.note = f"Asks for {_years_text(asked)}; your list shows {_years_text(have)}."
+        if match.closeness != "same" and verdict == "met":
+            verdict = "partly"
+            check.note = " ".join(filter(None, [check.note, f"{best.name} is related, not the same thing."]))
         check.verdict = verdict
     return checks
 
@@ -148,7 +155,10 @@ def fit_score(checks: list[RequirementCheck]) -> int | None:
     if not total:
         return None
     earned = sum((MUST_WEIGHT if c.required else NICE_WEIGHT) * CREDIT[c.verdict] for c in checks)
-    return int(100 * earned / total + 0.5)
+    score = int(100 * earned / total + 0.5)
+    if any(c.required and c.too_few_years for c in checks):
+        score = min(score, TOO_FEW_YEARS_CAP)
+    return score
 
 
 def thrown_out(checks: list[RequirementCheck]) -> int:

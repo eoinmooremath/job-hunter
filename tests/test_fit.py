@@ -124,18 +124,27 @@ def test_a_misnumbered_answer_is_matched_by_its_copied_text():
     assert by_number.verdict == "partly"
 
 
-def test_score_weights_required_three_to_one_and_partly_as_half():
+def test_score_weights_required_three_to_one_and_partly_as_forty_percent():
     assert fit_score([check(True, "met"), check(True, "met")]) == 100
     assert fit_score([check(True, "missing"), check(False, "missing")]) == 0
-    # 6 required: 4 met, 1 partly, 1 missing = 13.5 of 18. 4 preferred: 1 met = 1 of 4. 14.5 / 22.
+    # 6 required: 4 met, 1 partly, 1 missing = 13.2 of 18. 4 preferred: 1 met = 1 of 4. 14.2 / 22.
     mixed = [check(True, "met")] * 4 + [check(True, "partly"), check(True, "missing")] \
         + [check(False, "met")] + [check(False, "missing")] * 3
-    assert fit_score(mixed) == 66
+    assert fit_score(mixed) == 65
     # Every required item met and no preferred one still falls short of 100.
     assert fit_score([check(True, "met")] * 6 + [check(False, "missing")] * 4) == 82
-    # Halves round up rather than to the nearest even number: 2.5 of 4 points is 62.5.
-    assert fit_score([check(True, "partly"), check(False, "met")]) == 63
-    assert fit_score([check(False, "partly")]) == 50  # preferred items alone still give a score
+    # Halves round up rather than to the nearest even number: 2.2 of 4 points is 55.
+    assert fit_score([check(True, "partly"), check(False, "met")]) == 55
+    assert fit_score([check(False, "partly")]) == 40  # preferred items alone still give a score
+
+
+def test_a_required_item_far_beyond_your_years_caps_the_score():
+    short = check(True, "missing")
+    short.too_few_years = True
+    assert fit_score([check(True, "met")] * 9 + [short]) == 40
+    preferred = check(False, "missing")
+    preferred.too_few_years = True
+    assert fit_score([check(True, "met")] * 9 + [preferred]) == 96  # only a required item caps it
 
 
 def test_nothing_to_count_gives_no_score():

@@ -134,15 +134,29 @@ def test_apify_linkedin_request_and_parsing():
         "descriptionText": "Job Description\n\nYou're ready.",
     }
     seen = []
+    polls = iter(["RUNNING", "SUCCEEDED"])
+
+    def handler(request):
+        seen.append(request)
+        if request.method == "POST":
+            return httpx.Response(201, json={"data": {"id": "run1", "status": "READY"}})
+        if request.url.path == "/v2/actor-runs/run1":
+            return httpx.Response(200, json={"data": {"id": "run1", "status": next(polls)}})
+        return httpx.Response(200, json=[item])
+
     jobs = apify_linkedin.search(
-        client_returning([item], status=201, seen=seen), "apify-token",
+        httpx.Client(transport=httpx.MockTransport(handler)), "apify-token",
         [Search(keywords="software engineer", location="United States"),
          Search(keywords="data analyst", location="United States")],
-        ApifyLinkedInSettings(enabled=True, max_jobs_per_search=5),
+        ApifyLinkedInSettings(enabled=True, max_jobs_per_search=5), sleep=lambda _: None,
     )
-    assert len(seen) == 1  # both keywords share a location, so one actor run
+    # Both keywords share a location, so one run: start it, check twice, fetch the items.
+    assert [(r.method, r.url.path) for r in seen] == [
+        ("POST", "/v2/acts/sones~linkedin-jobs-scraper-lowcost/runs"),
+        ("GET", "/v2/actor-runs/run1"), ("GET", "/v2/actor-runs/run1"),
+        ("GET", "/v2/actor-runs/run1/dataset/items"),
+    ]
     request = seen[0]
-    assert request.url.path == "/v2/actors/sones~linkedin-jobs-scraper-lowcost/run-sync-get-dataset-items"
     assert request.headers["Authorization"] == "Bearer apify-token"
     body = json.loads(request.content)
     assert body["keywords"] == ["software engineer", "data analyst"]
@@ -151,3 +165,80 @@ def test_apify_linkedin_request_and_parsing():
     assert (job.source_id, job.company, job.title) == ("4476983365", "JPMorganChase", "Software Engineer II (Java/AWS)")
     assert job.description.startswith("Job Description")
     assert job.posted_at.date().isoformat() == "2026-10-29"
+
+
+def test_apify_failed_or_slow_runs_raise_without_starting_another():
+    import pytest
+
+    from job_hunter.http import ApiError
+
+    starts = []
+
+    def handler(status):
+        def respond(request):
+            if request.method == "POST":
+                starts.append(1)
+                return httpx.Response(201, json={"data": {"id": "r", "status": "READY"}})
+            return httpx.Response(200, json={"data": {"id": "r", "status": status}})
+        return respond
+
+    args = ([Search(keywords="x", location="US")], ApifyLinkedInSettings(enabled=True))
+    with pytest.raises(ApiError, match="ended FAILED"):
+        apify_linkedin.search(httpx.Client(transport=httpx.MockTransport(handler("FAILED"))), "t", *args,
+                              sleep=lambda _: None)
+    with pytest.raises(ApiError, match="still RUNNING"):
+        apify_linkedin.search(httpx.Client(transport=httpx.MockTransport(handler("RUNNING"))), "t", *args,
+                              max_wait=120, sleep=lambda _: None)
+    assert starts == [1, 1]  # one start per search, never a second one
+
+
+def test_apify_remote_searches_run_separately_and_mark_their_jobs_remote():
+    bodies = []
+    item = {"jobId": "1", "title": "AI Engineer", "company": "Acme", "location": "McLean, VA", "url": "u"}
+
+    def handler(request):
+        if request.method == "POST":
+            bodies.append(json.loads(request.content))
+            return httpx.Response(201, json={"data": {"id": f"r{len(bodies)}", "status": "SUCCEEDED"}})
+        return httpx.Response(200, json=[item])
+
+    jobs = apify_linkedin.search(
+        httpx.Client(transport=httpx.MockTransport(handler)), "t",
+        [Search(keywords="AI engineer", location="Los Angeles, CA"),
+         Search(keywords="AI engineer", location="United States", workplace_types=["remote"]),
+         Search(keywords="AI architect", location="United States", workplace_types=["remote"])],
+        ApifyLinkedInSettings(enabled=True), sleep=lambda _: None,
+    )
+    assert [(b["location"], b.get("workplaceTypes"), b["keywords"]) for b in bodies] == [
+        ("Los Angeles, CA", None, ["AI engineer"]),
+        ("United States", ["remote"], ["AI engineer", "AI architect"]),
+    ]
+    assert [(j.location, j.remote) for j in jobs] == [("McLean, VA", None), ("McLean, VA (Remote)", True)]
+
+
+def test_apify_start_is_retried_only_when_the_connection_never_opened():
+    import pytest
+
+    from job_hunter.http import ApiError
+
+    attempts = []
+
+    def flaky(request):
+        attempts.append(request.method)
+        if len(attempts) == 1:
+            raise httpx.ConnectError("connection reset during handshake")
+        if request.method == "POST":
+            return httpx.Response(201, json={"data": {"id": "r", "status": "SUCCEEDED"}})
+        return httpx.Response(200, json=[])
+
+    args = ([Search(keywords="x", location="US")], ApifyLinkedInSettings(enabled=True))
+    assert apify_linkedin.search(httpx.Client(transport=httpx.MockTransport(flaky)), "t", *args,
+                                 sleep=lambda _: None) == []
+    assert attempts == ["POST", "POST", "GET"]
+
+    def read_timeout(request):
+        raise httpx.ReadTimeout("no answer")
+
+    with pytest.raises(ApiError, match="a run may have started"):
+        apify_linkedin.search(httpx.Client(transport=httpx.MockTransport(read_timeout)), "t", *args,
+                              sleep=lambda _: None)
