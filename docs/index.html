@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>job-hunter: a local, human-approved job search pipeline</title>
+<meta name="description" content="Finds AI and data jobs, scores them against your own skills list, finds the people hiring, and drafts cited emails, cover letters and application answers for you to approve. Runs on your machine with local models.">
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f6f7f9; --panel: #fff; --ink: #191919; --ink-2: #3d3d3f; --muted: #666; --line: #e7e7e7;
+    --accent: #2370cd; --accent-soft: #e8f1fc; --amber-bg: #fdf1d6; --amber-ink: #7a5200;
+    --shadow: 0 1px 2px rgba(16,24,40,.05), 0 1px 3px rgba(16,24,40,.06);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0b0b0b; --panel: #191919; --ink: #efefef; --ink-2: #d6d6d6; --muted: #9c9c9c; --line: #2c2c2c;
+      --accent: #6aa9f0; --accent-soft: rgba(51,140,237,.18); --amber-bg: rgba(251,179,21,.16); --amber-ink: #f3c35a; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.6 "Segoe UI", system-ui, -apple-system, sans-serif; }
+  a { color: var(--accent); }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+  header.hero { padding: 64px 0 36px; }
+  .eyebrow { display: inline-block; font-size: 13px; font-weight: 600; color: var(--accent); background: var(--accent-soft);
+    padding: 2px 10px; border-radius: 999px; }
+  h1 { font-size: 44px; line-height: 1.1; margin: 14px 0 12px; letter-spacing: -.02em; }
+  .lead { font-size: 19px; color: var(--ink-2); max-width: 760px; margin: 0; }
+  .note { margin-top: 20px; display: inline-block; background: var(--amber-bg); color: var(--amber-ink); border-radius: 8px;
+    padding: 6px 12px; font-size: 14px; }
+  .cta { margin-top: 22px; display: flex; gap: 12px; flex-wrap: wrap; }
+  .btn { display: inline-block; padding: 9px 16px; border-radius: 8px; font-weight: 600; text-decoration: none; border: 1px solid var(--line);
+    background: var(--panel); color: var(--ink); box-shadow: var(--shadow); }
+  .btn.primary { background: #257de0; color: #fff; border-color: #257de0; }
+  .hero-shot { margin-top: 36px; }
+  img.shot { width: 100%; height: auto; display: block; border-radius: 12px; border: 1px solid var(--line); box-shadow: 0 8px 24px rgba(16,24,40,.10); }
+  section { padding: 40px 0; border-top: 1px solid var(--line); }
+  h2 { font-size: 28px; margin: 0 0 8px; letter-spacing: -.01em; }
+  .sub { color: var(--muted); margin: 0 0 24px; max-width: 760px; }
+  .steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; counter-reset: step; padding: 0; list-style: none; margin: 0; }
+  .steps li { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; box-shadow: var(--shadow); }
+  .steps li::before { counter-increment: step; content: counter(step); display: inline-flex; width: 26px; height: 26px; border-radius: 50%;
+    align-items: center; justify-content: center; background: var(--accent-soft); color: var(--accent); font-weight: 700; font-size: 14px; margin-bottom: 6px; }
+  .steps b { display: block; margin-bottom: 4px; }
+  .steps p { margin: 0; color: var(--ink-2); font-size: 15px; }
+  .rules { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px 28px; padding: 0; list-style: none; margin: 0; }
+  .rules li { padding-left: 22px; position: relative; color: var(--ink-2); }
+  .rules li::before { content: "✓"; position: absolute; left: 0; color: var(--accent); font-weight: 700; }
+  .feature { display: grid; grid-template-columns: 1fr 1.6fr; gap: 32px; align-items: start; margin: 36px 0; }
+  .feature:nth-of-type(even) { grid-template-columns: 1.6fr 1fr; }
+  .feature:nth-of-type(even) .text { order: 2; }
+  .feature h3 { font-size: 21px; margin: 4px 0 8px; }
+  .feature p { color: var(--ink-2); margin: 0 0 10px; }
+  .feature ul { color: var(--ink-2); margin: 0; padding-left: 20px; }
+  figure { margin: 0; }
+  figcaption { color: var(--muted); font-size: 13px; margin-top: 6px; }
+  pre { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; overflow-x: auto;
+    font: 14px/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace; }
+  table { border-collapse: collapse; width: 100%; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  th, td { text-align: left; padding: 9px 14px; border-bottom: 1px solid var(--line); font-size: 15px; vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; width: 220px; }
+  tr:last-child th, tr:last-child td { border-bottom: 0; }
+  footer { padding: 32px 0 56px; color: var(--muted); font-size: 14px; border-top: 1px solid var(--line); }
+  @media (max-width: 860px) {
+    h1 { font-size: 34px; }
+    .steps, .rules { grid-template-columns: 1fr; }
+    .feature, .feature:nth-of-type(even) { grid-template-columns: 1fr; }
+    .feature:nth-of-type(even) .text { order: 0; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="hero">
+  <span class="eyebrow">Python · FastAPI · SQLite · local models through Ollama</span>
+  <h1>job-hunter</h1>
+  <p class="lead">A job search pipeline that runs on your own machine. It finds openings and scores each one against
+    your own skills list. It finds the people likely to be hiring and drafts a short email, a cover letter and
+    application answers. You approve each one on a local dashboard. Every claim is traced to a line of your resume
+    or a cited source, and nothing is sent or submitted without you.</p>
+  <span class="note">Every screenshot on this page shows made-up demo data (<code>job-hunter serve --demo</code>).
+    No real person, company contact or applicant appears.</span>
+  <div class="cta">
+    <a class="btn primary" href="https://github.com/eoinmooremath/job-hunter">View the code on GitHub</a>
+    <a class="btn" href="#run">Run the demo</a>
+  </div>
+  <figure class="hero-shot">
+    <img class="shot" src="screenshots/overview.png" alt="The dashboard overview: tiles for jobs, contacts, drafts, emails sent, replies and callbacks; a pipeline funnel; activity by week; and the A/B test results with 95% intervals.">
+    <figcaption>The overview: the pipeline from postings to conversations, activity by week, and the A/B test with honest intervals.</figcaption>
+  </figure>
+</header>
+
+<section>
+  <h2>How it works</h2>
+  <p class="sub">Six steps, each a command you can run on its own. The dashboard sits on top for review.</p>
+  <ol class="steps">
+    <li><b>Collect</b><p>Reads company job boards on Greenhouse, Lever and Ashby directly. It also searches LinkedIn
+      and Wellfound through Apify actors, and JSearch. Filters by title and location, and removes duplicates across sources.</p></li>
+    <li><b>Score</b><p>A local model only says which of your skills each requirement matches, and how closely. The code
+      sets the verdict from your own levels and years, so the score can't be inflated. Old postings lose priority.</p></li>
+    <li><b>Find people</b><p>Searches the web for likely hiring managers and recruiters, ranks them, then finds and
+      checks a work address with Hunter. Free tiers are tracked per call.</p></li>
+    <li><b>Research</b><p>Writes a short lead brief on each person and their company from public, professional
+      sources only. Every line carries a citation.</p></li>
+    <li><b>Draft</b><p>Writes a short email, a structured cover letter and answers for Ashby, Greenhouse and Lever forms.
+      Quotes must appear in your resume word for word, and numbers must come from the resume or the posting.</p></li>
+    <li><b>Review and send</b><p>You read, edit and approve on the dashboard. Sending happens only inside your chosen
+      hours, under a daily limit, or through Gmail drafts. Replies and outcomes are tracked.</p></li>
+  </ol>
+</section>
+
+<section>
+  <h2>Ground rules built into the code</h2>
+  <p class="sub">The tool is meant to save typing, not judgement.</p>
+  <ul class="rules">
+    <li>Nothing is sent until you approve it, and approving doesn't send. A send run does, inside your hours and daily limit.</li>
+    <li>Application forms are filled for review only. Nothing in the program can submit one.</li>
+    <li>A model's claim that a requirement is met is overruled when its quote isn't in your resume.</li>
+    <li>Demographic questions are answered only from answers you wrote yourself, and are never guessed.</li>
+    <li>Warnings (unverifiable addresses, a peer rather than a manager, a number not in your resume) must be ticked off before approving.</li>
+    <li>Lead research keeps to public, professional material: nothing about family, home, health, politics or religion.</li>
+    <li>Writing runs on local models through Ollama, so your resume and drafts stay on your machine.</li>
+    <li>Every email says it was drafted by a pipeline and offers an easy opt-out. That opt-out is honoured on later runs.</li>
+  </ul>
+</section>
+
+<section>
+  <h2>A tour of the dashboard</h2>
+  <p class="sub">A local FastAPI app at 127.0.0.1, with light and dark themes. Every screenshot below uses demo data.</p>
+
+  <div class="feature">
+    <div class="text">
+      <h3>Review queue</h3>
+      <p>Each draft shows who the person is and why they were picked. It has one-click links to their profile, the job
+        posting, the company site and their lead brief.</p>
+      <ul>
+        <li>Warnings to clear before approving</li>
+        <li>The resume lines the fit paragraph rests on</li>
+        <li>Resume and cover-letter attachments, with PDF previews</li>
+        <li>Approve, schedule or reject; keyboard shortcuts; filter by company</li>
+      </ul>
+    </div>
+    <figure><img class="shot" src="screenshots/review.png" alt="The review queue: a draft email to a made-up hiring manager, with links to their profile, the job posting, the company site and a lead brief, a warning to check, the evidence behind the fit paragraph, and approve and schedule buttons." loading="lazy"></figure>
+  </div>
+
+  <div class="feature">
+    <div class="text">
+      <h3>Fit, line by line</h3>
+      <p>Each job has a requirement checklist: met, partly or missing, with the skill and resume line behind each verdict.
+        It also shows where the code overruled the model ("model said met"). A score of 84 means something you can check.</p>
+    </div>
+    <figure><img class="shot" src="screenshots/job.png" alt="A job page: fit score 84 against the standard resume, and a requirement checklist with verdicts, skills, resume quotes and notes where the model was overruled." loading="lazy"></figure>
+  </div>
+
+  <div class="feature">
+    <div class="text">
+      <h3>The A/B test, in the open</h3>
+      <p>Two versions of every email that differ in one thing only: where the "this was drafted by my own pipeline" line
+        goes. New drafts alternate within each role. The Campaign page shows each version's layout, its counts and its
+        reply rate with a 95% interval.</p>
+    </div>
+    <figure><img class="shot" src="screenshots/campaign.png" alt="The campaign page: two email versions side by side showing paragraph order, counts by status, and a reply-rate chart with intervals." loading="lazy"></figure>
+  </div>
+
+  <div class="feature">
+    <div class="text">
+      <h3>Application packets</h3>
+      <p>Reads an Ashby, Greenhouse or Lever form and proposes an answer for every field, saying where it came from:
+        your profile, a rule, the model, or left for you. You edit and approve it, then submit the real form yourself.</p>
+    </div>
+    <figure><img class="shot" src="screenshots/application.png" alt="An application packet for a made-up posting: each form field with its proposed answer and source, required fields left for the user, and a button to open the real form." loading="lazy"></figure>
+  </div>
+
+  <div class="feature">
+    <div class="text">
+      <h3>Lead briefs</h3>
+      <p>A cited one-page brief on the person and their company. Openers are built on one checked fact. Anything
+        uncertain is listed, not used.</p>
+    </div>
+    <figure><img class="shot" src="screenshots/lead-brief.png" alt="A lead brief for a made-up contact, with cited lines and a list of sources." loading="lazy"></figure>
+  </div>
+
+  <div class="feature">
+    <div class="text">
+      <h3>Cover letters and resume versions</h3>
+      <p>A fixed five-paragraph structure, filled for the company and role from your skills list and the lead brief.
+        Edit in Markdown, compare any version with the one it came from, and attach the PDF made when you approve.</p>
+    </div>
+    <figure><img class="shot" src="screenshots/cover-letter.png" alt="A cover letter document with its sources, status and PDF link." loading="lazy"></figure>
+  </div>
+
+  <div class="feature">
+    <div class="text">
+      <h3>After sending</h3>
+      <p>A timeline for every email: drafted, approved, sent, the reply found in the inbox, and the outcome you set
+        (callback, interview, not interested). Follow-ups come due after a set number of days.</p>
+    </div>
+    <figure><img class="shot" src="screenshots/email-timeline.png" alt="An email's page with its timeline: drafted, approved, sent, a reply, and a callback outcome." loading="lazy"></figure>
+  </div>
+
+  <div class="feature">
+    <div class="text">
+      <h3>Jobs, by priority</h3>
+      <p>Every posting with its fit, its age and how far outreach has got. Priority is the fit, less up to 20 points once
+        a posting is more than a week old, so fresh leads come first.</p>
+    </div>
+    <figure><img class="shot" src="screenshots/jobs.png" alt="The jobs table: priority, fit, age, role, company, location, resume, status, contacts, emails and a posting link." loading="lazy"></figure>
+  </div>
+
+  <figure style="margin-top:28px">
+    <img class="shot" src="screenshots/overview-dark.png" alt="The overview in the dark theme." loading="lazy">
+    <figcaption>Dark theme.</figcaption>
+  </figure>
+</section>
+
+<section id="run">
+  <h2>Run the demo</h2>
+  <p class="sub">The demo needs no API keys and no model. It cannot send anything.</p>
+<pre>git clone https://github.com/eoinmooremath/job-hunter
+cd job-hunter
+uv sync
+uv run job-hunter serve --demo      # then open http://127.0.0.1:8765</pre>
+  <p class="sub" style="margin-top:16px">For real use, copy <code>config.example.yaml</code> to <code>config.yaml</code>
+    and add your resumes. Then run each step: <code>ingest</code>, <code>analyze</code>, <code>contacts</code>,
+    <code>draft</code>, <code>serve</code>. The README covers every setting.</p>
+</section>
+
+<section>
+  <h2>Under the hood</h2>
+  <table>
+    <tr><th>Language and app</th><td>Python 3.12, FastAPI, Jinja2, SQLite, Pydantic v2; about 250 tests with pytest</td></tr>
+    <tr><th>Models</th><td>Ollama: a small model for parsing, scoring and ranking, a larger one for writing. Every answer is validated against a Pydantic schema.</td></tr>
+    <tr><th>Job sources</th><td>Greenhouse, Lever and Ashby boards directly; LinkedIn and Wellfound through Apify actors; JSearch</td></tr>
+    <tr><th>People and addresses</th><td>SerpApi web search, Hunter email finder and verifier, with every credit logged</td></tr>
+    <tr><th>Documents</th><td>Markdown to PDF with fpdf2, word-level diffs between versions</td></tr>
+    <tr><th>Email</th><td>SMTP with an app password, or Gmail drafts; IMAP to find replies</td></tr>
+  </table>
+</section>
+
+<footer>
+  job-hunter is a personal project. Screenshots use invented data only; any likeness to real people or companies is
+  coincidental.
+</footer>
+</div>
+</body>
+</html>

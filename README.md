@@ -1,6 +1,9 @@
 # job-hunter
 
-Finds job postings, works out who to contact about them, and (later) tracks the outreach.
+Finds job postings, works out who to contact about them, and tracks the outreach.
+
+**[See it in action: the demo page with screenshots](https://eoinmooremath.github.io/job-hunter/)** (made-up demo
+data only). The page's source is in [`docs/`](docs/index.html). Its screenshots come from `job-hunter serve --demo`.
 
 | Phase | What it does | State |
 |---|---|---|

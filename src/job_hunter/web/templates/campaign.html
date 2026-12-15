@@ -12,7 +12,7 @@
 <div class="variant-grid">
 {% for v in VARIANTS %}
   <section class="chart-card variant-card">
-    <h2><span class="key {{ 's1' if loop.index0 % 2 == 0 else 's2' }}"></span> {{ v.replace('_', ' ') }}
+    <h2><span class="key {{ 's1' if loop.index0 % 2 == 0 else 's2' }}"></span> <span class="vname">{{ v.replace('_', ' ') }}</span>
       {% if v in active %}<span class="badge st-sent">in use</span>{% else %}<span class="badge st-rejected">off</span>{% endif %}</h2>
     <ol class="layout">
       <li class="block-written"><b>Hi &lt;first name&gt;,</b></li>
@@ -47,7 +47,7 @@
   <div class="legend">
     {% for v in VARIANTS %}<span><span class="key {{ 's1' if loop.index0 % 2 == 0 else 's2' }}"></span>{{ v }}</span>{% endfor %}
   </div>
-  {{ ab_svg }}
+  <div class="chart-narrow">{{ ab_svg }}</div>
   <p class="verdict">{{ ab_verdict }}</p>
   <div class="table-scroll"><table class="plain">
     <thead>

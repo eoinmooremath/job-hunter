@@ -133,9 +133,9 @@ researched: 2026-12-10
 - Nothing personal is used.
 
 ## Sources
-[S1] https://example.com/people/dana-lee Team page
-[S2] https://northwind.example.com/about About page
-[S3] https://example.com/press/northwind-planning Press release
+- [S1] https://example.com/people/dana-lee (Team page)
+- [S2] https://northwind.example.com/about (About page)
+- [S3] https://example.com/press/northwind-planning (Press release)
 """
 
 
@@ -218,6 +218,12 @@ PEOPLE = [
     (2, "Robin Shaw", "Recruiting Coordinator", "recruiter"),
 ]
 
+REASONS = {
+    "hiring_manager": "Leads the team this role joins, one level above it.",
+    "recruiter": "Recruits for data and machine learning roles at this company.",
+    "other": "Same team, but a peer rather than the person hiring.",
+}
+
 # person index, what happens to their email, warnings at drafting
 PLAN = [
     (0, "draft", ["The number 120 appears in the email but not in your resume or the posting."]),
@@ -250,19 +256,25 @@ CHECKS = [
      "claimed": "met", "skill": ""},
 ]
 
-BODY = """Hi {first},
+PARAGRAPHS = {
+    "opening": "I'm a data scientist who builds experimentation and forecasting systems, and I'm writing about the "
+               "{title} role on your team.",
+    "fit": "You need someone who can take a model from notebook to production. I designed the experimentation "
+           "framework six product teams use and ran over 120 A/B tests, and I own the dbt and Snowflake models "
+           "behind our revenue dashboards.",
+    "disclosure": "A note on how this reached you: I built a small pipeline that reads job postings and drafts a "
+                  "first version of this email. I read, edit and send each one myself.",
+    "closing": "I would much rather talk than automate. Just reply to this email.",
+    "opt_out": "If this is not relevant to you, say so and I will not write again.",
+}
 
-I'm a data scientist who builds experimentation and forecasting systems, and I'm writing about the {title} role on your team.
 
-You need someone who can take a model from notebook to production. I designed the experimentation framework six product teams use and ran over 120 A/B tests, and I own the dbt and Snowflake models behind our revenue dashboards.
+def demo_body(first: str, title: str, variant: str) -> str:
+    """The demo email in the paragraph order of its A/B version, as the real drafter builds it."""
+    from ..config import LAYOUTS
 
-A note on how this reached you: I built a small pipeline that reads job postings and drafts a first version of this email. I read, edit and send each one myself.
-
-I would much rather talk than automate. Just reply to this email.
-
-If this is not relevant to you, say so and I will not write again.
-
-Sam Example"""
+    parts = [PARAGRAPHS[key].format(title=title) for key in LAYOUTS[variant]]
+    return "\n\n".join([f"Hi {first},", *parts, "Sam Example"])
 
 
 def seed_demo(folder: Path) -> Path:
@@ -281,6 +293,59 @@ def seed_demo(folder: Path) -> Path:
     finally:
         db.close()
     return db_path
+
+
+DEMO_APPLICANT = {
+    "name": "Sam Example", "first_name": "Sam", "last_name": "Example", "email": "sam.example@example.com",
+    "phone": "555 0100", "location": {"city": "Springfield", "region": "Oregon", "country": "United States"},
+    "current_company": "Northwind Payments", "linkedin_url": "https://example.com/in/sam-example",
+    "work_authorization": [{"country": "United States", "authorized": True, "needs_sponsorship": False}],
+    "notice_period": "2 weeks", "how_did_you_hear": ["Company website", "Other"],
+}
+
+
+def _demo_form(job_id: int):
+    from ..applying.forms import ApplicationForm, FormField, Option
+
+    yes_no = [Option(label="Yes", value="Yes"), Option(label="No", value="No")]
+    return ApplicationForm(
+        ats="ashby", company_slug="northwind-demo", posting_id=f"demo-{job_id}", title="Senior Data Scientist",
+        posting_url="https://example.com/jobs/0", apply_url="https://example.com/jobs/0/application",
+        source_url="https://example.com/jobs/0/form.json",
+        notes=["A made-up form for the demo, in the shape Ashby returns."],
+        fields=[
+            FormField(key="_systemfield_name", label="Name", kind="text", required=True, system="name"),
+            FormField(key="_systemfield_email", label="Email", kind="email", required=True, system="email"),
+            FormField(key="phone", label="Phone", kind="phone", required=True, system="phone"),
+            FormField(key="_systemfield_resume", label="Resume", kind="file", required=True, system="resume"),
+            FormField(key="linkedin", label="LinkedIn profile", kind="url", system="linkedin"),
+            FormField(key="q1", label="Are you legally authorized to work in the United States?", kind="select",
+                      required=True, options=yes_no),
+            FormField(key="q2", label="Will you now or in the future require visa sponsorship?", kind="select",
+                      required=True, options=yes_no),
+            FormField(key="q3", label="How did you hear about this role?", kind="select",
+                      options=[Option(label=o, value=o) for o in ("Company website", "LinkedIn", "Referral", "Other")]),
+            FormField(key="_systemfield_cover_letter", label="Cover letter", kind="file", system="cover_letter"),
+            FormField(key="q4", label="What is your salary expectation?", kind="text", required=True),
+            FormField(key="eeo_gender", label="Gender", kind="select", section="Voluntary self-identification",
+                      voluntary=True, options=[Option(label=o, value=o) for o in ("Man", "Woman", "Decline to self-identify")]),
+        ])
+
+
+def _seed_application(db: Database, job_id: int, folder: Path) -> None:
+    """One application packet, filled from the made-up applicant and left for review."""
+    from ..applying import packets
+    from ..applying.profile import Applicant
+    from ..config import Config, ResumeProfile
+
+    config = Config(database=str(db.path), resumes=[
+        ResumeProfile(name=name, path=str(folder / "resumes" / f"{name}.md"), title=title)
+        for name, (title, _) in RESUMES.items()])
+    try:
+        packets.build_packet(db, config, Applicant.model_validate(DEMO_APPLICANT), job_id, client=None,
+                             form=_demo_form(job_id), log=lambda _: None)
+    except Exception:  # the demo should open even if this part breaks
+        pass
 
 
 def _address(name: str) -> str:
@@ -321,9 +386,11 @@ def _seed(db: Database, drafts: Path) -> None:
 
     contact_ids = []
     for job_index, name, title, role in PEOPLE:
+        # Profile links point at example.com, so no real person's page is ever linked.
         db.save_contact(job_ids[job_index], Candidate(name=name, title=title, email=_address(name),
-                                                      email_status="valid", found_via="web_search"),
-                        role, 80, "Title matches the team that is hiring.", "hunter")
+                                                      email_status="valid", found_via="web_search",
+                                                      linkedin_url="https://example.com/in/" + name.lower().replace(" ", "-")),
+                        role, 80, REASONS.get(role, "Title matches the team that is hiring."), "hunter")
         contact_ids.append(db.conn.execute("SELECT id FROM contacts WHERE email = ?", (_address(name),)).fetchone()[0])
 
     leads = Path(db.path).parent / "leads"
@@ -335,8 +402,9 @@ def _seed(db: Database, drafts: Path) -> None:
         job_index, name, _, _ = PEOPLE[person]
         company, job_title = JOBS[job_index][0], JOBS[job_index][1]
         address = _address(name)
-        draft = Draft(subject=f"{job_title} role at {company}", body=BODY.format(first=name.split()[0], title=job_title),
-                      variant=variants[(i // 2) % 2], warnings=warnings,
+        variant = variants[(i // 2) % 2]
+        draft = Draft(subject=f"{job_title} role at {company}", body=demo_body(name.split()[0], job_title, variant),
+                      variant=variant, warnings=warnings,
                       evidence=[{"need": "Experimentation", "resume_quote": "ran over 120 A/B tests"},
                                 {"need": "Strong SQL", "resume_quote": "Wrote the SQL pipelines in BigQuery"}])
         email_id = db.add_email(job_ids[job_index], contact_ids[person], address, draft.variant, "demo-writer",
@@ -393,6 +461,7 @@ def _seed(db: Database, drafts: Path) -> None:
         raw = {"resumes": [{"name": n, "path": str(drafts.parent / "resumes" / f"{n}.md")} for n in RESUMES]}
         documents.choose(db, raw, first_draft["id"], "resume", f"doc:{tailored}")
         documents.choose(db, raw, first_draft["id"], "cover_letter", f"doc:{specific}")
+    _seed_application(db, job_ids[0], drafts.parent)
     for service, action, credits in (("serpapi", "search", 1), ("serpapi", "search", 1), ("hunter", "email_finder", 1),
                                      ("hunter", "email_verifier", 0.5), ("model", "draft_email", 0)):
         db.log_usage(service, action, credits)

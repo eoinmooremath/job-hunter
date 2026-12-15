@@ -17,6 +17,10 @@ dependencies = [
     "markdown>=3.11.4",
 ]
 
+[project.urls]
+Homepage = "https://eoinmooremath.github.io/job-hunter/"
+Source = "https://github.com/eoinmooremath/job-hunter"
+
 [project.scripts]
 job-hunter = "job_hunter.cli:main"
 

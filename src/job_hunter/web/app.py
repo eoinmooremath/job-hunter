@@ -285,8 +285,9 @@ def create_app(db_path: str | Path, config_path: str | Path = "config.yaml", raw
             brief = leads.read_brief(path)
         except (OSError, ValueError):
             return view
-        summary = next((line.strip() for line in path.read_text(encoding="utf-8").split("\n---", 2)[-1].splitlines()
-                        if line.strip() and not line.startswith(("#", "---"))), "")
+        first = next((line.strip() for line in path.read_text(encoding="utf-8").split("\n---", 2)[-1].splitlines()
+                      if line.strip() and not line.startswith(("#", "---"))), "")
+        summary = re.sub(r"\s*\[S\d+\]", "", re.sub(r"^[-*]\s+|^\d+\.\s+", "", first)).strip()
         view["brief"] = {"contact_id": contact["id"], "summary": summary, "identity": brief.meta.get("identity", "")}
         seen = {view["linkedin"].rstrip("/"), view["website"].rstrip("/"), view["posting"].rstrip("/")}
         for line in brief.section("Sources").splitlines():

@@ -55,7 +55,7 @@
   <div class="legend">
     {% for v in VARIANTS %}<span><span class="key {{ 's1' if loop.index0 % 2 == 0 else 's2' }}"></span>{{ v }}</span>{% endfor %}
   </div>
-  {{ ab_svg }}
+  <div class="chart-narrow">{{ ab_svg }}</div>
   <p class="verdict">{{ ab_verdict }}</p>
   <h3>Numbers</h3>
   <div class="table-scroll"><table class="plain">
