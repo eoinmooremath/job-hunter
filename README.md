@@ -280,10 +280,14 @@ records (rewritten on every change; edits to it are not read back). Review it on
 | Greenhouse | The board API, `boards-api.greenhouse.io/v1/boards/<slug>/jobs/<id>?questions=true` | `questions` (one question can have two inputs: upload or paste the resume), `location_questions`, `compliance` (US EEO), `demographic_questions` (a newer survey that some boards mark required but that always offers "I don't wish to answer"), `data_compliance` (GDPR consent). Yes/No questions are selects with values 1 and 0. EU boards (`boards.eu.greenhouse.io`) are not handled yet. |
 | Lever | The posting's apply page, `jobs.lever.co/<slug>/<id>/apply`, read as HTML with one plain request (the postings API has no questions) | Standard inputs (`name`, `email`, `phone`, `location`, `org`, `urls[...]`, `resume`), custom questions in "cards" whose definition is JSON in a hidden input, and a voluntary EEO block on US postings. The page format is not an API and can change; the packet says so. The page has an hCaptcha on its submit button, which nothing here touches. |
 
-Run live (2026-12-14), with made-up applicant data: packets for Ashby postings at Linear and
-OpenAI and a Greenhouse posting at Discord, and the form reads above for all three boards. The
-dashboard pages were checked in a browser against that data. Not run live: a packet built from
-your own profile.
+Run live (2026-12-14), with made-up applicant data and the fictional resume in tests/fixtures:
+packets for Ashby postings at Linear, OpenAI and Ramp and a Greenhouse posting at Discord, and the
+form reads above for all three boards. The dashboard pages were checked in a browser against that
+data. With `muse-glimmer:30b` the model declined every free-text question on the engineering and
+research forms (the resume is a data scientist's) and said what was missing; on Ramp's Data
+Scientist form it drafted one answer from the resume, which the checks flagged because it gave no
+evidence passages. Expect several minutes per answer when the model does not fit in GPU memory.
+Not run live: a packet built from your own profile.
 
 Where the document store plugs in: `src/job_hunter/applying/attachments.py` holds
 `resume_file_for_job` and `cover_letter_for_job`, the only two places a packet asks for
