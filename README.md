@@ -334,3 +334,91 @@ Not yet run live:
 - Sending and reading replies: tested with a stand-in for the mail server and a made-up
   database only. No email has been sent through Gmail yet, so start with a dry run, then turn
   sending on with `daily_send_limit: 1` and check the first email in your Sent folder.
+
+## Lead briefs: a cited look at one contact before you write
+
+Before writing to someone, the tool can gather what that person has put out in public and turn it
+into a short brief: who they are and their place in the company, what the company offers and what is new
+there, what they have made or said, what you share, how they write, and two to four openers, each tied to
+a source. Briefs feed the letter-writing step; nothing is sent.
+
+```powershell
+uv run python -m job_hunter.leads list --job 4      # contacts for job 4 and which have a brief
+uv run python -m job_hunter.leads research 1        # gather and write the brief for contact 1
+uv run python -m job_hunter.leads show 1            # the parts a letter uses, with each opener's source
+uv run python -m job_hunter.leads check 1           # what is wrong with a brief, if anything
+```
+
+`research` runs on this machine, unattended:
+
+1. **LinkedIn profile and recent posts**, through two Apify actors that read what LinkedIn shows
+   signed-out visitors (`harvestapi~linkedin-profile-scraper` in its no-email mode and
+   `harvestapi~linkedin-profile-posts`). Needs `APIFY_TOKEN`. About $0.004 a profile and $0.002 a
+   post, so a contact with ten posts costs about 2.5 cents. Your own LinkedIn account is never used.
+2. **Google and YouTube results** through SerpApi (`SERPAPI_KEY`): three Google searches and one
+   YouTube search per contact. People-search and contact-data sites are never used, and LinkedIn pages
+   in the results are skipped (the actors cover them).
+3. **GitHub, Semantic Scholar and Apple's podcast directory**, free.
+4. Up to four of the pages found are read directly, so the model sees the person's words, not only a
+   search snippet. Pages that need a login (X, Threads) are not read.
+5. **The company**, free: the posting already in the database, the company's front page (the job's
+   `company_domain`, else the domain of the contact's work address, else a guess such as `ramp.com` that
+   counts only if the page names the company), and Google News's RSS search for recent headlines naming the
+   company and for articles naming the contact. The website is always listed in the sources.
+
+Every item is checked against the contact's company (or a past employer from the profile). A result that
+only shares the name is set aside under "Uncertain or left out", never used. Phone numbers and email
+addresses are stripped from everything gathered.
+
+Then the local model (`research.model`, else `llm.draft_model`) picks out what a letter could use. It must
+cite item ids and copy a supporting quote for each point. Code drops any point whose quote is not in the item
+it cites, any common-ground point whose quote from your files is not there, and any style point taken from a
+repost. "Who they are", the sources list and plain matches of schools, employers and cities are written by
+code, not the model. If the model fails, the brief is still written from those parts with two openers built
+from checked facts.
+
+What was gathered is saved next to the brief as `data/leads/<id>-<name>.sources.json`. Running `research`
+again reuses it, so a rewrite costs nothing (material saved before the company part existed gets it added,
+also free). `--refresh` gathers again. A brief written some other way (by
+hand, or by the agent below) is not overwritten: the new one goes to `<id>-<name>.auto.md` unless you pass
+`--force`.
+
+Optional settings in `config.yaml` (these are the defaults):
+
+```yaml
+research:
+  linkedin: true         # read the profile and posts through Apify
+  max_posts: 10          # LinkedIn posts read per contact
+  posts_since: year      # any | week | month | 3months | 6months | year
+  web_searches: 3        # SerpApi Google searches per contact
+  youtube_search: true   # one SerpApi YouTube search
+  pages_to_read: 4
+  company_news: 5        # recent headlines naming the company
+  person_news: 3         # recent articles naming the contact
+  news_days: 365
+  model: ""              # blank: llm.draft_model
+```
+
+`GITHUB_TOKEN` in `.env` is optional and only raises GitHub's rate limit.
+
+**Where briefs live, and how the letter step finds one.** `data/leads/<contact id>-<name>.md`, git-ignored
+with the rest of `data/`. The front matter has `contact_id`, `contact_ids` (every contact row for the same
+person), `identity` (`confirmed`, `likely` or `unconfirmed`) and `method`. `show <contact id>` finds the
+brief through any of the person's contact ids and prints identity, openers with their source URLs, common
+ground, style notes and a "do not use" list; `show <id> --json` gives the same as JSON. A letter uses at most
+one opener, in your own words, and none if identity is `unconfirmed`.
+
+**The Claude Code agent.** `.claude/agents/lead-researcher.md` runs `research`, checks each point of the
+brief against the gathered material, removes anything unsupported or too personal, and fills gaps from open
+web pages. It never opens LinkedIn and never contacts anyone.
+
+**What is never collected:** home address or anything finer than a city, phone numbers, email addresses,
+family, health, religion, politics, sexuality, finances, age, anything behind a login, and anything from
+people-search or contact-data sites. "Communication style" is how the person writes in public (direct or
+chatty, technical or big-picture, what they come back to), backed by their own words. It is not a personality
+assessment.
+
+**A note on terms.** The Apify actors read LinkedIn pages without an account, so your LinkedIn account
+is not involved. LinkedIn's terms still forbid automated collection, and this is a third party scraping
+LinkedIn on your behalf; decide whether you are comfortable with that. `research: {linkedin: false}` in `config.yaml`
+researches from search results and open pages only.
