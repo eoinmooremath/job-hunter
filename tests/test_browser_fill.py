@@ -61,6 +61,11 @@ def test_nothing_in_the_module_can_submit():
     assert not [s for s in code_strings if "requestSubmit" in s or ".submit(" in s or ".click()" in s and "submit" in s.lower()]
 
 
+def panel_text(page) -> str:
+    """The panel's text: it is drawn inside a shadow root, which the page's own text does not include."""
+    return page.evaluate("document.getElementById('job-hunter-panel').shadowRoot.getElementById('job-hunter-panel').innerText")
+
+
 def _launch():
     sync_api = pytest.importorskip("playwright.sync_api")
     pw = sync_api.sync_playwright().start()
@@ -135,7 +140,7 @@ def test_fills_the_form_attaches_files_shows_the_panel_and_submits_nothing(tmp_p
         assert page.input_value("#why") == "I build agents."
         assert page.evaluate("document.getElementById('resume').files.length") == 1
         assert page.is_checked("input[value='they']") and not page.is_checked("input[value='he']")
-        panel = page.inner_text("#job-hunter-panel")
+        panel = panel_text(page)
         assert "Nothing has been submitted" in panel and "Alex Example - Resume.pdf" in panel
         assert "What is your salary expectation?" in panel and "packet #7" in panel
         assert "left for you" in panel.lower() and "filled in for you" in panel.lower()
@@ -153,13 +158,13 @@ def test_the_panel_shows_at_once_and_follows_the_filling(tmp_path):
         p = packet(tmp_path)
         steps = browser.plan(p)
         browser.show_panel(page, 3, p, steps, state="loading")
-        assert "Opening the form" in page.inner_text("#job-hunter-panel")
+        assert "Opening the form" in panel_text(page)
         seen = []
         browser.fill_page(page, steps, progress=lambda n: (browser.show_panel(page, 3, p, steps, state="filling", done=n),
                                                            seen.append(page.inner_text("#job-hunter-panel .status"))))
         assert seen[0].startswith("Filling in the form… 1 of 9") and seen[-1].endswith("9 of 9 fields")
         browser.show_panel(page, 3, p, steps)
-        assert page.locator("#job-hunter-panel").count() == 1  # redrawn, not stacked
+        assert page.evaluate("document.querySelectorAll('#job-hunter-panel').length") == 1  # redrawn, not stacked
         assert "1 file attached" in page.inner_text("#job-hunter-panel .chips")
     finally:
         chromium.close()
@@ -182,10 +187,10 @@ def test_remember_saves_what_you_entered_on_the_form(tmp_path):
         page.fill("#q_salary", "Open to discuss")
         page.fill("#first_name", "Alexander")  # a filled field you change
         page.fill("#why", "Because of the agents.")  # a long written answer: not kept unless ticked
-        page.wait_for_function("document.querySelector('#job-hunter-panel').innerText.includes('Your answer: Female')")
-        page.wait_for_function("document.querySelector('#job-hunter-panel').innerText.includes('You changed it to: Alexander')")
+        page.wait_for_function("document.getElementById('job-hunter-panel').shadowRoot.getElementById('job-hunter-panel').innerText.includes('Your answer: Female')")
+        page.wait_for_function("document.getElementById('job-hunter-panel').shadowRoot.getElementById('job-hunter-panel').innerText.includes('You changed it to: Alexander')")
         page.locator("#job-hunter-panel .remember").click()
-        page.wait_for_function("document.querySelector('#job-hunter-panel .saved').innerText.includes('Saved')")
+        page.wait_for_function("document.getElementById('job-hunter-panel').shadowRoot.querySelector('.saved').innerText.includes('Saved')")
         from job_hunter.applying.profile import load_applicant
         me = load_applicant(applicant)
         assert me.demographics.gender == "Female"
@@ -244,7 +249,7 @@ def test_saving_automatically(tmp_path):
         steps = browser.fill_page(page, browser.plan(p))
         browser.show_panel(page, 3, p, steps, can_remember=True, auto_save=True)
         page.select_option("#gender", label="Male")
-        page.wait_for_function("document.querySelector('#job-hunter-panel .saved').innerText.includes('Saved automatically')",
+        page.wait_for_function("document.getElementById('job-hunter-panel').shadowRoot.querySelector('.saved').innerText.includes('Saved automatically')",
                                timeout=8000)
         from job_hunter.applying.profile import load_applicant
         assert load_applicant(applicant).demographics.gender == "Male"
@@ -280,6 +285,23 @@ def test_the_open_button_shows_the_file_in_a_new_tab(tmp_path):
         pw.stop()
 
 
+def test_the_page_styles_cannot_reach_the_panel(tmp_path):
+    pw, chromium = _launch()
+    try:
+        page = chromium.new_page()
+        page.set_content("<style>* { line-height: 0 !important; font-size: 40px !important; }"
+                         " div, li, span { position: absolute !important; }</style><form><input id='x'></form>")
+        p = packet(tmp_path)
+        browser.show_panel(page, 3, p, browser.fill_page(page, browser.plan(p)))
+        style = page.evaluate("""() => { const n = document.getElementById('job-hunter-panel').shadowRoot
+            .querySelector('.note'); const s = getComputedStyle(n);
+            return {line: s.lineHeight, size: s.fontSize, position: s.position}; }""")
+        assert style == {"line": style["line"], "size": "13px", "position": "static"} and style["line"] != "0px"
+    finally:
+        chromium.close()
+        pw.stop()
+
+
 def test_panel_settings_are_kept(tmp_path):
     settings = browser.BrowserSettings.load(tmp_path)
     assert settings.auto_save is False
@@ -310,6 +332,42 @@ def test_later_fills_open_as_tabs_of_one_window(tmp_path):
                 second[0].new_browser_cdp_session().send("Browser.close")
             except Exception:
                 pass
+
+
+ASHBY_LIKE = """<form onsubmit="window.submitted = true; event.preventDefault();">
+  <div data-field-path="auth"><label for="auth">Are you legally authorized to work in the United States?</label>
+    <div><button aria-pressed="false" onclick="press(this)">Yes</button><button aria-pressed="false" onclick="press(this)">No</button>
+      <input type="checkbox" tabindex="-1" name="auth" style="display:none"></div></div>
+  <div data-field-path="_systemfield_location"><label>Current Location</label>
+    <input role="combobox" placeholder="Start typing..." oninput="suggest(this.value)"><ul id="list" role="listbox"></ul></div>
+  <button type="submit" onclick="window.clickedSubmit = true">Submit Application</button>
+</form>
+<script>
+function press(b) { for (const o of b.parentElement.querySelectorAll('button')) o.setAttribute('aria-pressed', String(o === b)); }
+function suggest(v) { const list = document.getElementById('list'); list.innerHTML = '';
+  if (v.startsWith('San Fr')) for (const t of ['San Francisco, California, United States', 'San Francisco, Cordoba, Argentina']) {
+    const li = document.createElement('li'); li.setAttribute('role', 'option'); li.textContent = t;
+    li.onclick = () => { document.querySelector('[role=combobox]').value = t; list.innerHTML = ''; }; list.appendChild(li); } }
+</script>"""
+
+
+def test_ashby_yes_no_buttons_and_location_box():
+    pw, chromium = _launch()
+    try:
+        page = chromium.new_page()
+        page.set_content(ASHBY_LIKE)
+        steps = [browser.Step(label="Are you legally authorized to work in the United States?", key="auth",
+                              kind="boolean", value="Yes", action="choose"),
+                 browser.Step(label="Current Location", key="_systemfield_location", kind="location",
+                              value="San Francisco, California, United States", action="choose")]
+        browser.fill_page(page, steps)
+        assert [s.result for s in steps] == ["filled", "filled"], [s.detail for s in steps]
+        assert page.get_attribute("button:text-is('Yes')", "aria-pressed") == "true"
+        assert page.input_value("[role=combobox]") == "San Francisco, California, United States"
+        assert page.evaluate("window.submitted || window.clickedSubmit || false") is False  # a Yes press never submits
+    finally:
+        chromium.close()
+        pw.stop()
 
 
 def test_browser_choice():

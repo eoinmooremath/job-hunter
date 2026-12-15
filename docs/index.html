@@ -79,7 +79,8 @@
     application answers. You approve each one on a local dashboard. Every claim is traced to a line of your resume
     or a cited source, and nothing is sent or submitted without you.</p>
   <span class="note">Every screenshot on this page shows made-up demo data (<code>job-hunter serve --demo</code>).
-    No real person, company contact or applicant appears.</span>
+    No real person, company contact or applicant appears. The form-filling recording runs on a real public posting,
+    with a made-up applicant, and submits nothing.</span>
   <div class="cta">
     <a class="btn primary" href="https://github.com/eoinmooremath/job-hunter">View the code on GitHub</a>
     <a class="btn" href="#run">Run the demo</a>
@@ -145,6 +146,24 @@
 
   <div class="feature">
     <div class="text">
+      <h3>Application forms, filled in front of you</h3>
+      <p>Reads an Ashby, Greenhouse or Lever form and proposes an answer for every field, saying where it came from:
+        your profile, a rule, the model, or left for you. You review the packet, then one click opens the real form in
+        a browser tab and fills it as you watch.</p>
+      <ul>
+        <li>Fields are found by the board's own names, then by label; a local model places what is left</li>
+        <li>A side panel follows along, then lists what is left for you and what was filled, and from where</li>
+        <li>Answers you type in can be saved for the next form</li>
+        <li>It never submits: you check the form and press Submit yourself</li>
+      </ul>
+    </div>
+    <figure><img class="shot" src="screenshots/autofill-ashby.gif" alt="An animation: a blank browser tab opens a real Ashby application form; a panel appears on the right and counts up as the name, email, phone, location, company, links and yes-or-no questions fill in with a made-up applicant's details, each outlined in green; it ends with 11 fields filled, one left for the user, and nothing submitted." loading="lazy">
+      <figcaption>Recorded on a public Ashby posting with a made-up applicant (Alex Demo). Real time: about five seconds.
+        The resume was not attached, so no file went to the board, and the form was not submitted.</figcaption></figure>
+  </div>
+
+  <div class="feature">
+    <div class="text">
       <h3>Fit, line by line</h3>
       <p>Each job has a requirement checklist: met, partly or missing, with the skill and resume line behind each verdict.
         It also shows where the code overruled the model ("model said met"). A score of 84 means something you can check.</p>
@@ -160,15 +179,6 @@
         reply rate with a 95% interval.</p>
     </div>
     <figure><img class="shot" src="screenshots/campaign.png" alt="The campaign page: two email versions side by side showing paragraph order, counts by status, and a reply-rate chart with intervals." loading="lazy"></figure>
-  </div>
-
-  <div class="feature">
-    <div class="text">
-      <h3>Application packets</h3>
-      <p>Reads an Ashby, Greenhouse or Lever form and proposes an answer for every field, saying where it came from:
-        your profile, a rule, the model, or left for you. You edit and approve it, then submit the real form yourself.</p>
-    </div>
-    <figure><img class="shot" src="screenshots/application.png" alt="An application packet for a made-up posting: each form field with its proposed answer and source, required fields left for the user, and a button to open the real form." loading="lazy"></figure>
   </div>
 
   <div class="feature">

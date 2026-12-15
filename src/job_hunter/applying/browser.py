@@ -90,7 +90,11 @@ def locate(page, step: Step):
     for key in [step.key, *step.alt_keys]:
         if not key:
             continue
-        for selector in (f'[name="{key}"]', f'[name="{key}[]"]', _css_id(key)):
+        # By name or id; then the input inside the question's own container, which Ashby marks
+        # with the field's key (its location box has neither a name nor an id).
+        inside = (f'[data-field-path="{key}"] input:not([type=hidden]), [data-field-path="{key}"] textarea, '
+                  f'[data-field-path="{key}"] select')
+        for selector in (f'[name="{key}"]', f'[name="{key}[]"]', _css_id(key), inside):
             try:
                 found = page.locator(selector)
                 if found.count():
@@ -108,26 +112,47 @@ def locate(page, step: Step):
     return None
 
 
+WAIT_MS = 5000  # the longest any one action waits: a field that will not take an answer is left, not waited on
+
+
 def _choose(page, element, value: str) -> None:
-    tag = element.evaluate("e => e.tagName.toLowerCase()")
+    tag, kind = element.evaluate("e => [e.tagName.toLowerCase(), (e.getAttribute('type') || '').toLowerCase()]")
     if tag == "select":
         try:
-            element.select_option(label=value)
+            element.select_option(label=value, timeout=WAIT_MS)
         except Exception:
-            element.select_option(value=value)
+            element.select_option(value=value, timeout=WAIT_MS)
         return
-    # A searchable drop-down (React Select and friends): type, then click the matching option.
-    element.click()
-    element.fill(value)
-    option = page.get_by_role("option", name=value, exact=True)
-    if not option.count():
-        option = page.get_by_role("option", name=value)
-    option.first.click(timeout=4000)
+    if kind in ("checkbox", "radio"):
+        # A yes/no question drawn as buttons beside a hidden box (Ashby): press the matching one.
+        button = element.locator("xpath=..").get_by_role("button", name=value, exact=True)
+        if not button.count():
+            raise ValueError(f'no "{value}" button next to this question')
+        # A <button> in a form submits it unless told otherwise; make sure this one cannot.
+        button.first.evaluate("b => { b.type = 'button'; }")
+        button.first.click(timeout=WAIT_MS)
+        return
+    # A searchable drop-down (React Select, Ashby's location box): type, then click the option.
+    element.click(timeout=WAIT_MS)
+    for typed in dict.fromkeys([value, value.split(",")[0].strip()]):  # the whole answer, then its first part
+        element.fill(typed, timeout=WAIT_MS)
+        try:
+            page.get_by_role("option").first.wait_for(timeout=3000)
+        except Exception:
+            continue
+        for option in (page.get_by_role("option", name=value, exact=True), page.get_by_role("option", name=value)):
+            if option.count():
+                option.first.click(timeout=WAIT_MS)
+                return
+    raise ValueError(f'no option "{value}" in the list')
 
 
 def _mark(element, colour: str) -> None:
+    """Outline the control, or the nearest visible thing around it when the control itself is hidden."""
     try:
-        element.evaluate("(e, c) => { e.style.outline = `3px solid ${c}`; e.style.outlineOffset = '2px'; }", colour)
+        element.evaluate("""(e, c) => { let t = e;
+            while (t && t.offsetParent === null && t.parentElement) t = t.parentElement;
+            t.style.outline = `3px solid ${c}`; t.style.outlineOffset = '2px'; }""", colour)
     except Exception:
         pass
 
@@ -205,14 +230,14 @@ def _fill_one(page, step: Step, index: int) -> None:
         return
     try:
         if step.action == "upload":
-            element.set_input_files(step.value)
+            element.set_input_files(step.value, timeout=WAIT_MS * 2)
         elif step.action == "type":
-            element.fill(str(step.value))
+            element.fill(str(step.value), timeout=WAIT_MS)
         elif step.action == "choose":
             _choose(page, element, str(step.value))
         elif step.action == "tick":
             for option in step.value if isinstance(step.value, list) else [step.value]:
-                page.get_by_label(option, exact=True).first.check()
+                page.get_by_label(option, exact=True).first.check(timeout=WAIT_MS)
         step.result = "filled"
         _mark(element, "#2e9e4f")
     except Exception as exc:  # leave the field for the person; say why in the panel
@@ -355,6 +380,9 @@ PANEL_JS = r"""(data) => {
     if (tag === 'select') return el.value ? (el.selectedOptions[0] ? el.selectedOptions[0].text.trim() : '') : '';
     if (type === 'file') return el.files && el.files.length ? el.files[0].name : '';
     if (type === 'checkbox' || type === 'radio') {
+      const pressed = el.parentElement && el.parentElement.querySelector('button[aria-pressed="true"]');
+      if (pressed) return pressed.innerText.trim();  // a yes/no question drawn as buttons
+      if (el.parentElement && el.parentElement.querySelector('button[aria-pressed]')) return '';
       const group = el.name ? [...document.querySelectorAll(`input[name="${CSS.escape(el.name)}"]`)] : [el];
       return group.filter(b => b.checked).map(b => (b.labels && b.labels[0] ? b.labels[0].innerText : b.value).trim()).join(', ');
     }
@@ -378,10 +406,24 @@ PANEL_JS = r"""(data) => {
     model: `Asking the local model where ${data.model_count} more answer${data.model_count === 1 ? '' : 's'} go…`,
     done: 'Filled in. Check it, answer what is left, then submit it yourself.'}[data.state] || '';
 
-  let p = document.getElementById('job-hunter-panel');
-  if (!p) { p = document.createElement('aside'); p.id = 'job-hunter-panel'; document.body.appendChild(p); }
+  // The panel lives in a shadow root, so the board's own styles cannot reach it (and its styles
+  // cannot reach the board). The host is reset with `all: initial`, so no font or line height
+  // is inherited either.
+  let host = document.getElementById('job-hunter-panel');
+  if (!host) {
+    host = document.createElement('aside'); host.id = 'job-hunter-panel';
+    document.body.appendChild(host); host.attachShadow({mode: 'open'});
+  }
+  host.style.cssText = `all: initial; display: block; position: fixed; top: 0; right: 0; height: 100vh;
+    width: ${window.__jhMin ? 44 : 380}px; z-index: 2147483647;`;
+  if (!document.getElementById('jh-page-style')) {
+    const st = document.createElement('style'); st.id = 'jh-page-style';
+    st.textContent = '.jh-flash { outline: 4px solid #2370cd !important; outline-offset: 3px !important; }';
+    document.head.appendChild(st);
+  }
+  const root = host.shadowRoot;
   const keep = {};
-  p.querySelectorAll('input.jh-keep').forEach(b => { keep[b.dataset.i] = b.checked; });
+  root.querySelectorAll('input.jh-keep').forEach(b => { keep[b.dataset.i] = b.checked; });
   const leftRow = s => `<li class="todo" data-i="${s.i}" title="Show this field on the form">
       <div class="top"><b>${esc(s.label)}</b>${s.required ? '<span class="req">required</span>' : ''}${s.voluntary ? '<span class="vol">voluntary</span>' : ''}</div>
       ${s.detail ? `<div class="why">${esc(s.detail)}</div>` : ''}
@@ -399,13 +441,15 @@ PANEL_JS = r"""(data) => {
         ${s.value && data.can_open ? `<button type="button" class="jh-open" data-i="${s.i}">Open</button>` : ''}</div>
       <small>${s.result === 'filled' ? 'attached' : esc(s.result)}${s.detail ? ' · ' + esc(s.detail) : ''}</small></li>`;
 
-  p.className = (window.__jhMin ? 'min ' : '') + (done ? 'done' : 'busy');
-  p.innerHTML = `
+  root.innerHTML = `
     <style>
-      #job-hunter-panel { position: fixed; top: 0; right: 0; width: 380px; height: 100vh; overflow: auto; z-index: 2147483647;
+      :host { all: initial; }
+      #job-hunter-panel { width: 100%; height: 100vh; overflow: auto; display: block;
         background: #fff; color: #1d1d1f; border-left: 1px solid #ddd; box-shadow: -8px 0 24px rgba(0,0,0,.14);
         font: 13px/1.45 "Segoe UI", system-ui, sans-serif; box-sizing: border-box; text-align: left; }
       #job-hunter-panel * { box-sizing: border-box; }
+      #job-hunter-panel b { font-weight: 700; } #job-hunter-panel i { font-style: italic; }
+      #job-hunter-panel [hidden] { display: none !important; }
       #job-hunter-panel .head { position: sticky; top: 0; background: #1f3a5f; color: #fff; padding: 12px 16px; z-index: 1; }
       #job-hunter-panel .head b { font-size: 14px; } #job-hunter-panel .head .job { opacity: .85; font-size: 12.5px; }
       #job-hunter-panel .head button { position: absolute; top: 10px; right: 10px; background: rgba(255,255,255,.15);
@@ -447,12 +491,12 @@ PANEL_JS = r"""(data) => {
       #job-hunter-panel li.ok.edited { border-color: #f0a400; }
       #job-hunter-panel details summary { cursor: pointer; color: #555; font-size: 12px; text-transform: uppercase;
         letter-spacing: .04em; font-weight: 700; margin: 16px 0 6px; }
-      #job-hunter-panel.min { width: 44px; overflow: hidden; }
+      #job-hunter-panel.min { overflow: hidden; }
       #job-hunter-panel.min .body, #job-hunter-panel.min .head > :not(button) { display: none; }
       #job-hunter-panel.min .head { height: 100vh; padding: 0; }
       #job-hunter-panel.min .head button { right: 6px; }
-      #job-hunter-panel .flash { outline: 4px solid #2370cd !important; outline-offset: 3px; }
     </style>
+    <div id="job-hunter-panel" class="${window.__jhMin ? 'min ' : ''}${done ? 'done' : 'busy'}">
     <div class="head">
       <button type="button" class="jh-min" title="${window.__jhMin ? 'Show the panel' : 'Make the panel small'}">${window.__jhMin ? '«' : '»'}</button>
       <b>job-hunter</b> <span class="job">· packet #${esc(data.packet_id)}</span>
@@ -473,7 +517,8 @@ PANEL_JS = r"""(data) => {
           change) to data/applicant.yaml, so the next form fills them.</div></div>` : ''}
       ${files.length ? `<h3>Files</h3><ul>${files.map(fileRow).join('')}</ul>` : ''}
       ${filled.length ? `<details ${done ? '' : 'open'}><summary>Filled in for you (${filled.length})</summary><ul>${filled.map(okRow).join('')}</ul></details>` : ''}
-    </div>`;
+    </div></div>`;
+  const p = root.getElementById('job-hunter-panel');
   document.body.style.marginRight = window.__jhMin ? '48px' : '390px';
 
   p.querySelector('.jh-min').addEventListener('click', () => { window.__jhMin = !window.__jhMin; window.__jhRender(); });
@@ -485,10 +530,11 @@ PANEL_JS = r"""(data) => {
     if (ev.target.closest('label.keep, .jh-open')) return;
     const el = ctl(li.dataset.i);
     if (!el) return;
-    const shown = el.closest('[class*="select__control"], [class*="-control"]') || el;
+    let shown = el.closest('[class*="select__control"], [class*="-control"]') || el;
+    while (shown.offsetParent === null && shown.parentElement) shown = shown.parentElement;  // a hidden control
     shown.scrollIntoView({behavior: 'smooth', block: 'center'});
     try { el.focus({preventScroll: true}); } catch (e) {}
-    shown.classList.add('flash'); setTimeout(() => shown.classList.remove('flash'), 1400);
+    shown.classList.add('jh-flash'); setTimeout(() => shown.classList.remove('jh-flash'), 1400);
   }));
   // What each filled field held when filling finished, so a change you make shows (and can be kept).
   window.__jhBase = window.__jhBase || {};
