@@ -7,7 +7,7 @@ Finds job postings, works out who to contact about them, and (later) tracks the 
 | 1 | Collect postings, extract what each role wants, score fit against your resume | Built |
 | 2 | Find one or two people tied to each good posting, with verified work addresses | Built |
 | 3 | Draft emails and hold them for your approval | Built |
-| 3 | Send approved emails, track replies, dashboard | Not started |
+| 3 | Send approved emails, track replies, dashboard | Built; not yet sent through a real mailbox |
 
 ## Setup
 
@@ -31,6 +31,8 @@ Then:
 | `RAPIDAPI_KEY` | JSearch job search | `sources.jsearch.enabled` |
 | `APIFY_TOKEN` | LinkedIn listings via an Apify actor | `sources.apify_linkedin.enabled` |
 | `ANTHROPIC_API_KEY` | Claude | only if `llm.provider` is `anthropic` |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD` | Sending approved emails; also reading replies | `send`, `check-replies` |
+| `IMAP_HOST`, `IMAP_PORT` | Reading replies, if not Gmail | `check-replies` |
 
 The Greenhouse, Lever and Ashby feeds need no key, and local models need no key.
 
@@ -112,6 +114,9 @@ uv run job-hunter drafts      # list drafts and their files
 uv run job-hunter approve 3   # approve draft 3 as edited in its file
 uv run job-hunter reject 3    # discard draft 3
 uv run job-hunter status      # counts and API credits used
+uv run job-hunter serve       # the dashboard, at http://127.0.0.1:8765
+uv run job-hunter send        # send approved emails that are due (dry unless sending is on)
+uv run job-hunter check-replies   # record replies found in the inbox
 ```
 
 `job-hunter watch greenhouse stripe` adds a company board by hand. Boards are also added
@@ -165,6 +170,100 @@ order (the note on how the email was produced comes late or early). Each new con
 whichever version has been used least among contacts in the same role, so hiring managers and
 recruiters are each split evenly.
 
+## The dashboard
+
+```powershell
+uv run job-hunter serve              # http://127.0.0.1:8765
+uv run job-hunter serve --port 9000
+```
+
+It listens on 127.0.0.1 only, so nothing else on the network can reach it, and it has no login:
+it is for one person on their own machine. It reads the same database as the commands, which can
+keep running alongside it. Pages:
+
+- **Overview**: jobs found and scored, contacts, emails by status, sent, replies, callbacks and
+  interviews; the response rate of each email version split by the contact's role, shown as
+  "2 of 7" so small numbers look small; and API credits used, in total and this month.
+- **Jobs**: every job with its fit score, resume, status and a link to the posting. A job's page
+  shows the requirement checklist (requirement, required or preferred, verdict, the resume
+  passage, the note), the contacts and the emails.
+- **Review queue**: each draft with its recipient, role, company and job, the warnings and the
+  resume evidence. Edit the subject and body in place; saving writes the draft file and the
+  database together, and an edit made in the file shows up here. Approve, reject, or approve and
+  schedule for a local date and time. A draft with warnings cannot be approved until you tick
+  "I've checked these warnings" (the same rule as `approve --checked`). Approved emails waiting to
+  go are listed below, where you can change their time or put them back to draft.
+- **Sent log**: who, where, which job, when, which version and the outcome. An email's page shows
+  its timeline (drafted, approved, scheduled, sent, replies, outcomes, notes), lets you set the
+  outcome by hand (replied, callback, interview, not interested, bounced) and add notes.
+- **Sending**: the sending settings, what is due, and a "Send due now" button.
+
+## Sending
+
+Approving an email never sends it. Emails go out only when a send run happens, either
+`job-hunter send` or "Send due now" on the dashboard, and only under these rules, which the code
+enforces whichever way the run is started:
+
+- Nothing is sent unless `outreach.sending_enabled: true` is in `config.yaml`. Otherwise a run is
+  dry: it lists what it would send and changes nothing. `send --dry-run` does the same with
+  sending on.
+- At most `outreach.daily_send_limit` emails a day (default 5), and only inside
+  `outreach.send_hours` (default weekdays, 9:00 to 17:00 local time). Anything due outside the
+  window waits for the next run inside it.
+- Only approved emails whose scheduled time has passed are sent; an approved email with no time
+  goes at the next run. A draft, a rejected email or one already sent is never sent, nor is
+  anything to an address marked do-not-contact, to an address an earlier email bounced from or
+  was declined by ("not interested"), or to an address that has already had an email.
+- Each email is tried once. The Message-ID and the time sent are stored. A failure marks the email
+  `failed` with the error, shown in the sent log; it is not tried again until you press "Retry".
+  A refused recipient does not stop the run; a server error does.
+
+Nothing runs on a timer. To send scheduled emails without opening the dashboard, run
+`job-hunter send` from Windows Task Scheduler (for example hourly on weekdays).
+
+### Gmail with an app password
+
+1. Turn on 2-Step Verification for the Google account you send from (Google Account, Security).
+2. Create an app password: Google Account, Security, "App passwords" (or go to
+   myaccount.google.com/apppasswords). Name it "job-hunter". Google shows a 16-character password
+   once. You create it yourself; never give it to anyone, including an assistant.
+3. Put it in `.env`, which is git-ignored:
+
+   ```
+   SMTP_HOST=smtp.gmail.com
+   SMTP_PORT=587
+   SMTP_USER=you@gmail.com
+   SMTP_PASSWORD=the app password, spaces removed
+   ```
+
+4. Set `sender.email` in `config.yaml` to the same address: it is the From address.
+5. Check with a dry run first: `uv run job-hunter send` should list what it would send.
+6. Turn sending on in `config.yaml`:
+
+   ```yaml
+   outreach:
+     sending_enabled: true
+     daily_send_limit: 5
+     send_hours: {days: weekdays, start: 9, end: 17}
+   ```
+
+To stop sending, set `sending_enabled: false`; the change takes effect at the next run, and the
+dashboard reads it on every page without a restart. Revoke the app password in your Google
+account to cut access completely. Port 465 (implicit TLS) also works; other ports use STARTTLS.
+
+### Replies
+
+`job-hunter check-replies` logs in to the inbox over IMAP with the same app password (Gmail's
+IMAP server is used automatically; set `IMAP_HOST` for another provider), reads the headers of
+the last 30 days' messages without marking anything read, and matches each to a sent email by
+its `In-Reply-To` or `References` header, or failing that by the sender's address. A match is
+recorded on the email's timeline once, and its outcome becomes "replied" if none was set. A
+delivery failure notice that quotes the email marks it "bounced". Set callbacks and interviews by
+hand on the email's page.
+
+There is no open tracking. A tracking pixel makes a one-to-one email look like bulk mail and hurts
+delivery, and many mail clients block it anyway, so the only signal used is an actual reply.
+
 ## Privacy
 
 `data/`, `config.yaml` and `.env` are git-ignored. `data/` holds your resume and other
@@ -195,3 +294,6 @@ Not yet run live:
 - Hunter lookups of real people.
 - JSearch, the Apify LinkedIn actor and RocketReach: written from documentation.
 - The Claude backend: request shape checked against the installed SDK only.
+- Sending and reading replies: tested with a stand-in for the mail server and a made-up
+  database only. No email has been sent through Gmail yet, so start with a dry run, then turn
+  sending on with `daily_send_limit: 1` and check the first email in your Sent folder.

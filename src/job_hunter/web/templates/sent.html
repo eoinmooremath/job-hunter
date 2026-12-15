@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Sent log{% endblock %}
+{% block content %}
+<h1>Sent log <span class="muted small-h">{{ rows|length }}</span></h1>
+{% if rows %}
+<table class="plain">
+  <thead><tr><th>#</th><th>Who</th><th>Where</th><th>Job</th><th>Sent</th><th>Variant</th><th>Outcome</th><th>Latest</th></tr></thead>
+  <tbody>
+  {% for e in rows %}
+    <tr>
+      <td><a href="/emails/{{ e.id }}">{{ e.id }}</a></td>
+      <td><a href="/emails/{{ e.id }}">{{ e.contact_name }}</a>
+        <span class="badge role-{{ e.contact_role }}">{{ ROLE_LABELS.get(e.contact_role, e.contact_role) }}</span>
+        <div class="muted small">{{ e.to_email }}</div></td>
+      <td>{{ e.company }}</td>
+      <td><a href="/jobs/{{ e.job_id }}">{{ e.job_title }}</a></td>
+      <td class="nowrap">{% if e.status == 'failed' %}<span class="badge st-failed">failed</span>
+        <div class="err-text small">{{ e.send_error }}</div>{% else %}{{ e.sent_at|local }}{% endif %}</td>
+      <td>{{ e.variant }}</td>
+      <td>{% if e.outcome %}<span class="badge oc-{{ e.outcome }}">{{ OUTCOME_LABELS.get(e.outcome, e.outcome) }}</span>{% else %}<span class="muted">none yet</span>{% endif %}</td>
+      <td class="muted small">{{ e.last_event or '' }}{% if e.last_event_at %} · {{ e.last_event_at|local }}{% endif %}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="muted">Nothing has been sent yet.</p>
+{% endif %}
+{% endblock %}

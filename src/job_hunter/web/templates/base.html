@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}job-hunter{% endblock %} · job-hunter</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<nav class="side">
+  <div class="brand">job-hunter</div>
+  <a href="/" class="{{ 'on' if page == 'overview' }}">Overview</a>
+  <a href="/jobs" class="{{ 'on' if page in ('jobs', 'job') }}">Jobs</a>
+  <a href="/review" class="{{ 'on' if page == 'review' }}">Review queue
+    {% if nav_drafts %}<span class="count">{{ nav_drafts }}</span>{% endif %}</a>
+  <a href="/sent" class="{{ 'on' if page in ('sent', 'email') }}">Sent log</a>
+  <a href="/send" class="{{ 'on' if page == 'send' }}">Sending
+    {% if nav_due %}<span class="count due">{{ nav_due }} due</span>{% endif %}</a>
+  <div class="foot">Local only · 127.0.0.1</div>
+</nav>
+<main>
+  {% if msg %}<div class="flash ok">{{ msg }}</div>{% endif %}
+  {% if err %}<div class="flash err">{{ err }}</div>{% endif %}
+  {% block content %}{% endblock %}
+</main>
+<script src="/static/app.js"></script>
+</body>
+</html>

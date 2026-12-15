@@ -111,7 +111,29 @@ CREATE TABLE IF NOT EXISTS api_usage (
 ADDED_COLUMNS = [
     ("job_analysis", "resume", "TEXT NOT NULL DEFAULT ''"),
     ("emails", "resume", "TEXT NOT NULL DEFAULT ''"),
+    # Sending and tracking (sending.py, the dashboard).
+    ("emails", "scheduled_at", "TEXT"),                          # UTC; NULL means "at the next send run"
+    ("emails", "message_id", "TEXT NOT NULL DEFAULT ''"),        # the Message-ID header it was sent with
+    ("emails", "outcome", "TEXT NOT NULL DEFAULT ''"),           # set by hand: see OUTCOMES
+    ("emails", "send_error", "TEXT NOT NULL DEFAULT ''"),        # why the last attempt failed
 ]
+
+# What happened after an email was sent, set by hand from the dashboard.
+OUTCOMES = ("replied", "callback", "interview", "not_interested", "bounced")
+
+# Things that happened to an email, oldest first: approved, scheduled, sent, send_failed, reply,
+# outcome, note. `ref` holds an outside id (a reply's Message-ID) so nothing is recorded twice.
+EVENTS_SCHEMA = """
+CREATE TABLE IF NOT EXISTS email_events (
+    id INTEGER PRIMARY KEY,
+    email_id INTEGER NOT NULL REFERENCES emails (id),
+    kind TEXT NOT NULL,
+    at TEXT NOT NULL,
+    note TEXT NOT NULL DEFAULT '',
+    ref TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS email_events_email ON email_events (email_id);
+"""
 
 
 def now() -> str:
@@ -127,6 +149,7 @@ class Database:
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys = ON")
         self.conn.executescript(SCHEMA)
+        self.conn.executescript(EVENTS_SCHEMA)
         for table, column, definition in ADDED_COLUMNS:
             existing = {row["name"] for row in self.conn.execute(f"PRAGMA table_info({table})")}
             if column not in existing:
@@ -437,3 +460,205 @@ class Database:
         for row in self.conn.execute("SELECT status, COUNT(*) AS n FROM emails GROUP BY status"):
             out[f"emails_{row['status']}"] = row["n"]
         return out
+
+    # ---- dashboard reads ------------------------------------------------------------
+
+    def analysis_row(self, job_id: int) -> sqlite3.Row | None:
+        """The stored analysis as it is on disk, without parsing it into a model (its shape changes)."""
+        return self.conn.execute("SELECT * FROM job_analysis WHERE job_id = ?", (job_id,)).fetchone()
+
+    def job_rows(self, min_score: int | None = None, status: str | None = None,
+                 limit: int = 500) -> list[sqlite3.Row]:
+        """Jobs with fit, resume and how far outreach has got on each."""
+        sql = (
+            "SELECT j.*, a.fit_score, a.resume, "
+            "(SELECT COUNT(*) FROM contacts c WHERE c.job_id = j.id) AS n_contacts, "
+            "(SELECT COUNT(*) FROM emails e WHERE e.job_id = j.id) AS n_emails, "
+            "(SELECT COUNT(*) FROM emails e WHERE e.job_id = j.id AND e.status = 'sent') AS n_sent "
+            "FROM jobs j LEFT JOIN job_analysis a ON a.job_id = j.id WHERE 1 = 1"
+        )
+        args: list = []
+        if min_score is not None:
+            sql += " AND a.fit_score >= ?"
+            args.append(min_score)
+        if status:
+            sql += " AND j.status = ?"
+            args.append(status)
+        sql += " ORDER BY a.fit_score IS NULL, a.fit_score DESC, j.first_seen_at DESC LIMIT ?"
+        args.append(limit)
+        return self.conn.execute(sql, args).fetchall()
+
+    def job_statuses(self) -> list[str]:
+        return [r[0] for r in self.conn.execute("SELECT DISTINCT status FROM jobs ORDER BY status")]
+
+    def emails_for_job(self, job_id: int) -> list[sqlite3.Row]:
+        return self.conn.execute(
+            "SELECT e.*, c.name AS contact_name, c.role AS contact_role, j.company, j.title AS job_title "
+            "FROM emails e JOIN contacts c ON c.id = e.contact_id JOIN jobs j ON j.id = e.job_id "
+            "WHERE e.job_id = ? ORDER BY e.id", (job_id,)
+        ).fetchall()
+
+    def outreach_log(self) -> list[sqlite3.Row]:
+        """Emails that went out or failed to, newest first, with their latest event."""
+        return self.conn.execute(
+            "SELECT e.*, c.name AS contact_name, c.title AS contact_title, c.role AS contact_role, "
+            "j.company, j.title AS job_title, "
+            "(SELECT kind FROM email_events v WHERE v.email_id = e.id ORDER BY v.at DESC, v.id DESC LIMIT 1) "
+            "AS last_event, "
+            "(SELECT at FROM email_events v WHERE v.email_id = e.id ORDER BY v.at DESC, v.id DESC LIMIT 1) "
+            "AS last_event_at "
+            "FROM emails e JOIN contacts c ON c.id = e.contact_id JOIN jobs j ON j.id = e.job_id "
+            "WHERE e.status IN ('sent', 'failed') ORDER BY COALESCE(e.sent_at, e.decided_at) DESC, e.id DESC"
+        ).fetchall()
+
+    # ---- sending ------------------------------------------------------------------
+
+    def update_email_text(self, email_id: int, subject: str, body: str) -> None:
+        """Replace a draft's text. Only drafts can change: approved text is what gets sent."""
+        self.conn.execute(
+            "UPDATE emails SET subject = ?, body = ? WHERE id = ? AND status = 'draft'", (subject, body, email_id)
+        )
+        self.conn.commit()
+
+    def schedule_email(self, email_id: int, scheduled_at: str | None) -> None:
+        """Set (or clear, with None) when an email may be sent, as a UTC ISO time."""
+        self.conn.execute(
+            "UPDATE emails SET scheduled_at = ? WHERE id = ? AND status IN ('draft', 'approved')",
+            (scheduled_at, email_id),
+        )
+        self.conn.commit()
+
+    def approved_unsent(self) -> list[sqlite3.Row]:
+        """Approved emails still waiting to go, the soonest first (no time set counts as soonest)."""
+        return self.conn.execute(
+            "SELECT e.*, c.name AS contact_name, c.role AS contact_role, c.do_not_contact, "
+            "j.company, j.title AS job_title "
+            "FROM emails e JOIN contacts c ON c.id = e.contact_id JOIN jobs j ON j.id = e.job_id "
+            "WHERE e.status = 'approved' AND e.sent_at IS NULL "
+            "ORDER BY e.scheduled_at IS NOT NULL, e.scheduled_at, e.id"
+        ).fetchall()
+
+    def due_emails(self, now_utc: str) -> list[sqlite3.Row]:
+        """Approved, unsent emails whose time has come: no time set, or a time at or before now."""
+        return [row for row in self.approved_unsent()
+                if row["scheduled_at"] is None or row["scheduled_at"] <= now_utc]
+
+    def sent_count_since(self, since_utc: str) -> int:
+        return self.conn.execute(
+            "SELECT COUNT(*) FROM emails WHERE status = 'sent' AND sent_at >= ?", (since_utc,)
+        ).fetchone()[0]
+
+    def address_already_sent(self, address: str, other_than: int) -> bool:
+        """True if some other email to this address has gone out already."""
+        row = self.conn.execute(
+            "SELECT 1 FROM emails WHERE lower(to_email) = lower(?) AND id != ? "
+            "AND (status = 'sent' OR sent_at IS NOT NULL) LIMIT 1", (address, other_than)
+        ).fetchone()
+        return row is not None
+
+    def is_suppressed_for_sending(self, address: str) -> bool:
+        """Do-not-contact anywhere, or an earlier email to this address bounced or was declined."""
+        if self.is_suppressed(address):
+            return True
+        row = self.conn.execute(
+            "SELECT 1 FROM emails WHERE lower(to_email) = lower(?) AND outcome IN ('bounced', 'not_interested') "
+            "LIMIT 1", (address,)
+        ).fetchone()
+        return row is not None
+
+    def mark_sent(self, email_id: int, message_id: str, sent_at: str) -> None:
+        self.conn.execute(
+            "UPDATE emails SET status = 'sent', message_id = ?, sent_at = ?, send_error = '' WHERE id = ?",
+            (message_id, sent_at, email_id),
+        )
+        self.add_event(email_id, "sent", message_id, at=sent_at)
+
+    def mark_send_failed(self, email_id: int, error: str) -> None:
+        """Park a failed email as 'failed'. It is not tried again until a person retries it."""
+        self.conn.execute(
+            "UPDATE emails SET status = 'failed', send_error = ? WHERE id = ?", (error, email_id)
+        )
+        self.add_event(email_id, "send_failed", error)
+
+    def retry_failed(self, email_id: int) -> bool:
+        """Put a failed email back in the approved queue. Returns False if it was not failed."""
+        cur = self.conn.execute(
+            "UPDATE emails SET status = 'approved', send_error = '' WHERE id = ? AND status = 'failed' "
+            "AND sent_at IS NULL", (email_id,)
+        )
+        self.conn.commit()
+        if cur.rowcount:
+            self.add_event(email_id, "retry", "put back in the send queue")
+        return cur.rowcount == 1
+
+    # ---- what happened next ---------------------------------------------------------
+
+    def add_event(self, email_id: int, kind: str, note: str = "", ref: str = "", at: str | None = None) -> bool:
+        """Record an event. With `ref`, an event of the same kind and ref is recorded only once."""
+        if ref and self.conn.execute(
+            "SELECT 1 FROM email_events WHERE kind = ? AND ref = ? LIMIT 1", (kind, ref)
+        ).fetchone():
+            return False
+        self.conn.execute(
+            "INSERT INTO email_events (email_id, kind, at, note, ref) VALUES (?, ?, ?, ?, ?)",
+            (email_id, kind, at or now(), note, ref),
+        )
+        self.conn.commit()
+        return True
+
+    def events(self, email_id: int) -> list[sqlite3.Row]:
+        return self.conn.execute(
+            "SELECT * FROM email_events WHERE email_id = ? ORDER BY at, id", (email_id,)
+        ).fetchall()
+
+    def set_outcome(self, email_id: int, outcome: str, note: str = "") -> None:
+        if outcome and outcome not in OUTCOMES:
+            raise ValueError(f"unknown outcome {outcome!r}")
+        self.conn.execute("UPDATE emails SET outcome = ? WHERE id = ?", (outcome, email_id))
+        self.add_event(email_id, "outcome", f"{outcome or 'cleared'}" + (f": {note}" if note else ""))
+
+    def sent_email_by_message_id(self, message_id: str) -> sqlite3.Row | None:
+        return self.conn.execute(
+            "SELECT * FROM emails WHERE message_id = ? AND message_id != '' LIMIT 1", (message_id.strip(),)
+        ).fetchone()
+
+    def sent_emails_to(self, address: str) -> list[sqlite3.Row]:
+        return self.conn.execute(
+            "SELECT * FROM emails WHERE lower(to_email) = lower(?) AND status = 'sent' ORDER BY sent_at DESC",
+            (address,),
+        ).fetchall()
+
+    # ---- outreach numbers --------------------------------------------------------------
+
+    def outreach_counts(self) -> dict[str, int]:
+        one = lambda sql: self.conn.execute(sql).fetchone()[0]  # noqa: E731
+        replied = ("(e.outcome IN ('replied', 'callback', 'interview', 'not_interested') OR EXISTS "
+                   "(SELECT 1 FROM email_events v WHERE v.email_id = e.id AND v.kind = 'reply'))")
+        return {
+            "jobs": one("SELECT COUNT(*) FROM jobs"),
+            "jobs_scored": one("SELECT COUNT(*) FROM job_analysis WHERE fit_score IS NOT NULL"),
+            "contacts": one("SELECT COUNT(*) FROM contacts"),
+            "contacts_with_address": one("SELECT COUNT(*) FROM contacts WHERE email != '' AND do_not_contact = 0"),
+            "sent": one("SELECT COUNT(*) FROM emails WHERE status = 'sent'"),
+            "replied": one(f"SELECT COUNT(*) FROM emails e WHERE e.status = 'sent' AND {replied}"),
+            "callbacks": one("SELECT COUNT(*) FROM emails WHERE status = 'sent' AND outcome IN ('callback', 'interview')"),
+            "interviews": one("SELECT COUNT(*) FROM emails WHERE status = 'sent' AND outcome = 'interview'"),
+            "bounced": one("SELECT COUNT(*) FROM emails WHERE status = 'sent' AND outcome = 'bounced'"),
+        }
+
+    def email_status_counts(self) -> dict[str, int]:
+        return {row["status"]: row["n"] for row in
+                self.conn.execute("SELECT status, COUNT(*) AS n FROM emails GROUP BY status")}
+
+    def variant_results(self) -> list[sqlite3.Row]:
+        """Per role and variant: emails sent, bounced, and answered in any way (a reply or an outcome)."""
+        return self.conn.execute(
+            "SELECT c.role, e.variant, COUNT(*) AS sent, "
+            "SUM(e.outcome = 'bounced') AS bounced, "
+            "SUM(e.outcome IN ('replied', 'callback', 'interview', 'not_interested') OR EXISTS "
+            "(SELECT 1 FROM email_events v WHERE v.email_id = e.id AND v.kind = 'reply')) AS replied, "
+            "SUM(e.outcome IN ('callback', 'interview')) AS callbacks, "
+            "SUM(e.outcome = 'interview') AS interviews "
+            "FROM emails e JOIN contacts c ON c.id = e.contact_id WHERE e.status = 'sent' "
+            "GROUP BY c.role, e.variant ORDER BY c.role, e.variant"
+        ).fetchall()

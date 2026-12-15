@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}Sending{% endblock %}
+{% block content %}
+<h1>Sending</h1>
+
+<table class="plain narrow kv">
+  <tr><th>Sending</th><td><span class="badge {{ 'st-sent' if settings.sending_enabled else 'st-rejected' }}">{{ 'on' if settings.sending_enabled else 'off: runs are dry' }}</span>
+    {% if not settings.sending_enabled %}<span class="muted small">set <code>outreach.sending_enabled: true</code> in config.yaml</span>{% endif %}</td></tr>
+  <tr><th>Window</th><td>{{ settings.send_hours.describe() }} · <b>{{ 'open now' if in_window else 'closed now' }}</b></td></tr>
+  <tr><th>Daily limit</th><td>{{ sent_today }} of {{ settings.daily_send_limit }} sent today</td></tr>
+  <tr><th>From</th><td>{{ settings.from_email or '(sender.email is empty)' }}</td></tr>
+  <tr><th>Mail server</th><td>{% if missing %}<span class="err-text">not set up: {{ missing|join(', ') }} missing in .env</span>{% else %}ready{% endif %}</td></tr>
+</table>
+{% for p in settings.problems %}<div class="flash err">{{ p }}</div>{% endfor %}
+
+{% if report %}
+<section class="report">
+  <h2>{{ report.summary() }}</h2>
+  {% for n in report.notes %}<p class="muted">{{ n }}</p>{% endfor %}
+  {% for title, items in [('Sent', report.sent), ('Would send now', report.would_send), ('Failed', report.failed), ('Held', report.held), ('Blocked', report.blocked)] %}
+    {% if items %}
+    <h3>{{ title }} ({{ items|length }})</h3>
+    <ul>{% for i in items %}<li><a href="/emails/{{ i.email_id }}">#{{ i.email_id }}</a> {{ i.label }} &lt;{{ i.to }}&gt;{% if i.detail %} <span class="muted">— {{ i.detail }}</span>{% endif %}</li>{% endfor %}</ul>
+    {% endif %}
+  {% endfor %}
+</section>
+{% endif %}
+
+<h2>Due now <span class="muted small-h">{{ due|length }}</span></h2>
+{% if due %}
+<ul>{% for d in due %}<li><a href="/emails/{{ d.id }}">#{{ d.id }}</a> {{ d.contact_name }} at {{ d.company }} &lt;{{ d.to_email }}&gt;
+  <span class="muted">{{ ('scheduled ' ~ d.scheduled_at|local) if d.scheduled_at else 'no time set' }}</span></li>{% endfor %}</ul>
+{% else %}<p class="muted">Nothing is due.</p>{% endif %}
+
+<form method="post" action="/send" class="actions">
+  {% if settings.sending_enabled %}
+  <button type="submit" class="primary confirm-btn" data-confirm="Send the emails that are due now?">Send due now</button>
+  <button type="submit" name="dry_run" value="1" class="secondary">Dry run</button>
+  {% else %}
+  <button type="submit" name="dry_run" value="1" class="primary">Send due now (dry run: sending is off)</button>
+  {% endif %}
+</form>
+
+{% set later = waiting|rejectattr('id', 'in', due|map(attribute='id')|list)|list %}
+<h2>Scheduled later <span class="muted small-h">{{ later|length }}</span></h2>
+{% if later %}
+<ul>{% for w in later %}<li><a href="/emails/{{ w.id }}">#{{ w.id }}</a> {{ w.contact_name }} at {{ w.company }} — {{ w.scheduled_at|local(True) }}</li>{% endfor %}</ul>
+{% else %}<p class="muted">Nothing scheduled for later.</p>{% endif %}
+{% endblock %}

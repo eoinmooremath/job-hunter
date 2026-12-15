@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% block title %}Overview{% endblock %}
+{% block content %}
+<h1>Overview</h1>
+
+<section class="tiles">
+  <div class="tile"><div class="n">{{ counts.jobs }}</div><div class="l">jobs found</div>
+    <div class="s">{{ counts.jobs_scored }} scored for fit</div></div>
+  <div class="tile"><div class="n">{{ counts.contacts }}</div><div class="l">contacts found</div>
+    <div class="s">{{ counts.contacts_with_address }} with an address</div></div>
+  <div class="tile"><div class="n">{{ counts.sent }}</div><div class="l">emails sent</div>
+    <div class="s">{{ counts.bounced }} bounced</div></div>
+  <div class="tile"><div class="n">{{ counts.replied }}</div><div class="l">replies</div>
+    <div class="s">{{ rate(counts.replied, counts.sent - counts.bounced) }} of delivered</div></div>
+  <div class="tile"><div class="n">{{ counts.callbacks }}</div><div class="l">callbacks</div>
+    <div class="s">callback or interview</div></div>
+  <div class="tile"><div class="n">{{ counts.interviews }}</div><div class="l">interviews</div></div>
+</section>
+
+<h2>Emails by status</h2>
+<table class="plain narrow">
+  <thead><tr><th>Status</th><th class="num">Emails</th></tr></thead>
+  <tbody>
+  {% for status in ('draft', 'approved', 'sent', 'failed', 'rejected') %}
+    <tr><td><span class="badge st-{{ status }}">{{ status }}</span></td>
+      <td class="num">{{ statuses.get(status, 0) }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% if waiting %}
+<p class="hint">{{ waiting|length }} approved and waiting to send. <a href="/send">Sending &rarr;</a></p>
+{% endif %}
+
+<h2>The experiment: response by variant and role</h2>
+<p class="hint">Replied counts any answer (a reply found in the inbox or an outcome you set, including
+  "not interested"). The rate is out of delivered emails (sent minus bounced). With fewer than about 20 per
+  cell, a difference is likely chance.</p>
+<table class="plain">
+  <thead>
+    <tr><th rowspan="2">Role</th>
+      {% for v in VARIANTS %}<th colspan="4" class="group">{{ v }}</th>{% endfor %}</tr>
+    <tr>{% for v in VARIANTS %}<th class="num">Sent</th><th class="num">Replied</th><th class="num">Callback</th><th class="num">Interview</th>{% endfor %}</tr>
+  </thead>
+  <tbody>
+  {% for line in table %}
+    <tr class="{{ 'total' if line.role == 'all' }}">
+      <td>{{ 'All roles' if line.role == 'all' else ROLE_LABELS.get(line.role, line.role) }}</td>
+      {% for c in line.cells %}
+        <td class="num">{{ c.sent }}{% if c.bounced %} <span class="muted">({{ c.bounced }} bounced)</span>{% endif %}</td>
+        <td class="num {{ 'small' if c.delivered < 20 }}">{{ rate(c.replied, c.delivered) }}</td>
+        <td class="num">{{ c.callbacks }}</td>
+        <td class="num">{{ c.interviews }}</td>
+      {% endfor %}
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+<h2>API credits</h2>
+{% if usage %}
+<table class="plain">
+  <thead><tr><th>Service</th><th>Action</th><th class="num">Calls</th><th class="num">Credits</th>
+    <th class="num">Calls this month</th><th class="num">Credits this month</th></tr></thead>
+  <tbody>
+  {% for u in usage %}
+    <tr><td>{{ u.service }}</td><td>{{ u.action }}</td><td class="num">{{ u.calls }}</td>
+      <td class="num">{{ '%g'|format(u.credits) }}</td><td class="num">{{ u.month_calls }}</td>
+      <td class="num">{{ '%g'|format(u.month_credits) }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="muted">No API use recorded yet.</p>
+{% endif %}
+
+<h2>Sending</h2>
+<p>Sending is <span class="badge {{ 'st-sent' if settings.sending_enabled else 'st-rejected' }}">{{ 'on' if settings.sending_enabled else 'off (dry run)' }}</span>
+  · limit {{ settings.daily_send_limit }} a day · {{ settings.send_hours.describe() }}.</p>
+{% endblock %}

@@ -278,6 +278,55 @@ def cmd_status(args, config: Config, db: Database) -> int:
     return 0
 
 
+def cmd_serve(args, config: Config, db: Database) -> int:
+    import uvicorn
+
+    from .web import create_app
+
+    app = create_app(config.database, config_path=args.config)
+    print(f"Dashboard at http://127.0.0.1:{args.port}  (local only; Ctrl+C to stop)")
+    uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning")
+    return 0
+
+
+def cmd_send(args, config: Config, db: Database) -> int:
+    from . import sending
+
+    settings = sending.SendingSettings.from_raw(sending.load_raw_config(args.config))
+    server = sending.MailServer.from_env(os.environ)
+    factory = None
+    if settings.sending_enabled and not args.dry_run:
+        if server.missing():
+            print("Set " + ", ".join(server.missing()) + " in .env first (see README: Gmail SMTP).")
+            return 1
+        factory = lambda: sending.smtp_mailer(server)  # noqa: E731
+    report = sending.send_due(db, settings, factory, dry_run=args.dry_run, log=print)
+    print(report.summary())
+    for note in report.notes:
+        print(f"  note: {note}")
+    for title, items in (("would send", report.would_send), ("held", report.held),
+                         ("blocked", report.blocked), ("failed", report.failed)):
+        for item in items:
+            print(f"  {title}: #{item.email_id} {item.label} <{item.to}>" + (f" ({item.detail})" if item.detail else ""))
+    return 1 if report.failed else 0
+
+
+def cmd_check_replies(args, config: Config, db: Database) -> int:
+    from . import sending
+
+    server = sending.MailServer.from_env(os.environ)
+    missing = [k for k, v in (("SMTP_USER", server.user), ("SMTP_PASSWORD", server.password),
+                              ("IMAP_HOST (or SMTP_HOST=smtp.gmail.com)", server.imap_host)) if not v]
+    if missing:
+        print("Set " + ", ".join(missing) + " in .env first.")
+        return 1
+    report = sending.check_replies(db, lambda: sending.imap_login(server), days=args.days)
+    print(f"{report.checked} inbox messages checked, {report.recorded} new replies recorded.")
+    for note in report.notes:
+        print(f"  note: {note}")
+    return 1 if report.notes else 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="job-hunter", description=__doc__)
     parser.add_argument("--config", default="config.yaml", help="path to the config file")
@@ -331,6 +380,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("watchlist", help="list the company job boards being polled")
     sub.add_parser("status", help="counts and API use")
+
+    p = sub.add_parser("serve", help="open the local dashboard (binds to 127.0.0.1 only)")
+    p.add_argument("--port", type=int, default=8765)
+
+    p = sub.add_parser("send", help="send approved emails whose time has come (dry unless sending is on)")
+    p.add_argument("--dry-run", action="store_true", help="report what would be sent, send nothing")
+
+    p = sub.add_parser("check-replies", help="read the inbox over IMAP and record replies to sent emails")
+    p.add_argument("--days", type=int, default=30, help="look at messages from the last N days")
     return parser
 
 
@@ -340,6 +398,7 @@ COMMANDS = {
     "draft": cmd_draft, "drafts": cmd_drafts, "approve": cmd_approve, "reject": cmd_reject,
     "watchlist": cmd_watchlist, "status": cmd_status,
 }
+COMMANDS.update({"serve": cmd_serve, "send": cmd_send, "check-replies": cmd_check_replies})
 
 
 def main(argv: list[str] | None = None) -> int:

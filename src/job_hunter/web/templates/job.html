@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+{% block title %}{{ job.title }}{% endblock %}
+{% block content %}
+<p class="crumbs"><a href="/jobs">Jobs</a> /</p>
+<h1>{{ job.title }} <span class="muted small-h">at {{ job.company }}</span></h1>
+<p class="meta">
+  {{ job.location or 'location not stated' }} · posted {{ job.posted_at[:10] if job.posted_at else 'date unknown' }}
+  · <span class="badge js-{{ job.status }}">{{ job.status }}</span>
+  {% if (job.apply_url or job.url)|safe_url %}· <a href="{{ (job.apply_url or job.url)|safe_url }}" target="_blank" rel="noopener noreferrer">posting &#8599;</a>{% endif %}
+</p>
+
+{% if not stored %}
+<p class="muted">Not analysed yet.</p>
+{% else %}
+<section class="fitbox">
+  <div><span class="fit big {{ fit_class(stored.fit_score) }}">{{ stored.fit_score if stored.fit_score is not none else '–' }}</span></div>
+  <div>
+    <div>Fit {{ 'of 100' if stored.fit_score is not none else '(not scored)' }}{% if stored.resume %} against the <b>{{ stored.resume }}</b> resume{% endif %}</div>
+    {% set t = analysis.tally() %}
+    {% if analysis.checks %}<div class="muted">{{ t.met }} met · {{ t.partly }} partly · {{ t.missing }} missing{% if t.other %} · {{ t.other }} other{% endif %}</div>{% endif %}
+    <div class="muted small">scored by {{ stored.model }} · {{ stored.created_at|local(True) }}</div>
+  </div>
+</section>
+{% if analysis.error %}<div class="flash err">{{ analysis.error }}</div>{% endif %}
+{% if analysis.summary %}<p>{{ analysis.summary }}</p>{% endif %}
+
+<h2>Requirement checklist</h2>
+{% if analysis.checks %}
+<table class="plain checklist">
+  <thead><tr><th>Requirement</th><th>Kind</th><th>Verdict</th><th>Evidence from your resume</th><th>Note</th></tr></thead>
+  <tbody>
+  {% for group in [true, false, none] %}
+    {% for c in analysis.checks if c.required == group %}
+    <tr>
+      <td>{{ c.requirement }}</td>
+      <td>{% if c.required is sameas true %}<span class="badge req">required</span>{% elif c.required is sameas false %}<span class="badge pref">preferred</span>{% else %}<span class="muted">?</span>{% endif %}</td>
+      <td><span class="badge v-{{ c.verdict or 'none' }}">{{ c.verdict or '–' }}</span>
+        {% if c.claimed and c.claimed != c.verdict %}<div class="muted small">model said {{ c.claimed }}</div>{% endif %}</td>
+      <td>{% if c.evidence %}<q>{{ c.evidence }}</q>{% endif %}</td>
+      <td class="muted">{{ c.note }}</td>
+    </tr>
+    {% endfor %}
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="muted">No checklist stored for this job.</p>
+{% if analysis.must_haves or analysis.nice_to_haves %}
+<div class="cols">
+  <div><h3>Must have</h3><ul>{% for i in analysis.must_haves %}<li>{{ i }}</li>{% endfor %}</ul></div>
+  <div><h3>Nice to have</h3><ul>{% for i in analysis.nice_to_haves %}<li>{{ i }}</li>{% endfor %}</ul></div>
+</div>
+{% endif %}
+{% endif %}
+{% if analysis.responsibilities %}
+<h3>Responsibilities</h3>
+<ul>{% for i in analysis.responsibilities %}<li>{{ i }}</li>{% endfor %}</ul>
+{% endif %}
+{% endif %}
+
+<h2>Contacts</h2>
+{% if contacts %}
+<table class="plain">
+  <thead><tr><th>Name</th><th>Title</th><th>Role</th><th>Address</th><th>Checked</th><th>Why</th></tr></thead>
+  <tbody>
+  {% for c in contacts %}
+    <tr>
+      <td>{{ c.name }}{% if c.do_not_contact %} <span class="badge st-rejected">do not contact</span>{% endif %}</td>
+      <td>{{ c.title }}</td>
+      <td><span class="badge role-{{ c.role }}">{{ ROLE_LABELS.get(c.role, c.role) }}</span></td>
+      <td>{{ c.email or '–' }}</td>
+      <td class="muted">{{ c.email_status or 'unchecked' }}{% if c.email_source %} via {{ c.email_source }}{% endif %}</td>
+      <td class="muted">{{ c.rank_reason }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}<p class="muted">No contacts found for this job.</p>{% endif %}
+
+<h2>Emails</h2>
+{% if emails %}
+<table class="plain">
+  <thead><tr><th>#</th><th>To</th><th>Status</th><th>Variant</th><th>Subject</th><th>Sent</th><th>Outcome</th></tr></thead>
+  <tbody>
+  {% for e in emails %}
+    <tr>
+      <td><a href="/emails/{{ e.id }}">{{ e.id }}</a></td>
+      <td>{{ e.contact_name }} <span class="muted">{{ e.to_email }}</span></td>
+      <td><span class="badge st-{{ e.status }}">{{ e.status }}</span></td>
+      <td>{{ e.variant }}</td>
+      <td>{{ e.subject }}</td>
+      <td>{{ e.sent_at|local }}</td>
+      <td>{% if e.outcome %}<span class="badge oc-{{ e.outcome }}">{{ OUTCOME_LABELS.get(e.outcome, e.outcome) }}</span>{% endif %}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}<p class="muted">No emails for this job.</p>{% endif %}
+{% endblock %}

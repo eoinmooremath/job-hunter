@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}Jobs{% endblock %}
+{% block content %}
+<h1>Jobs <span class="muted small-h">{{ rows|length }} shown</span></h1>
+<form class="filters" method="get" action="/jobs">
+  <label>Min fit <input type="number" name="min_score" value="{{ min_score }}" min="0" max="100" class="short"></label>
+  <label>Status
+    <select name="status">
+      <option value="">any</option>
+      {% for s in statuses %}<option value="{{ s }}" {{ 'selected' if s == status }}>{{ s }}</option>{% endfor %}
+    </select>
+  </label>
+  <button type="submit">Filter</button>
+  {% if min_score or status %}<a href="/jobs">clear</a>{% endif %}
+</form>
+{% if rows %}
+<table class="plain">
+  <thead><tr><th class="num">Fit</th><th>Role</th><th>Company</th><th>Location</th><th>Resume</th>
+    <th>Status</th><th class="num">Contacts</th><th class="num">Emails</th><th>Link</th></tr></thead>
+  <tbody>
+  {% for j in rows %}
+    <tr>
+      <td class="num"><span class="fit {{ fit_class(j.fit_score) }}">{{ j.fit_score if j.fit_score is not none else '–' }}</span></td>
+      <td><a href="/jobs/{{ j.id }}">{{ j.title }}</a></td>
+      <td>{{ j.company }}</td>
+      <td class="muted">{{ j.location }}</td>
+      <td>{{ j.resume or '' }}</td>
+      <td><span class="badge js-{{ j.status }}">{{ j.status }}</span></td>
+      <td class="num">{{ j.n_contacts or '' }}</td>
+      <td class="num">{{ j.n_emails or '' }}{% if j.n_sent %} <span class="muted">({{ j.n_sent }} sent)</span>{% endif %}</td>
+      <td>{% if (j.apply_url or j.url)|safe_url %}<a href="{{ (j.apply_url or j.url)|safe_url }}" target="_blank" rel="noopener noreferrer">posting &#8599;</a>{% endif %}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="muted">No jobs match.</p>
+{% endif %}
+{% endblock %}
