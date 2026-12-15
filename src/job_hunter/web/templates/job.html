@@ -79,6 +79,36 @@
 </table>
 {% else %}<p class="muted">No contacts found for this job.</p>{% endif %}
 
+<h2>Cover letter</h2>
+<div class="card">
+  {% if letters %}
+  <table class="plain">
+    <thead><tr><th>Letter</th><th>Status</th><th>Written</th><th class="num">Emails</th><th></th></tr></thead>
+    <tbody>
+    {% for d in letters %}
+      <tr><td><a href="/documents/{{ d.id }}">{{ d.name }}</a></td>
+        <td><span class="badge {{ 'st-sent' if d.status == 'approved' else 'st-draft' }}">{{ d.status or 'draft' }}</span></td>
+        <td class="muted nowrap">{{ d.created_at|local }}{{ ' · by the model' if d.based_on == 'model' }}</td>
+        <td class="num">{{ d.used or '' }}</td>
+        <td class="nowrap"><a class="button small-btn" href="/documents/pdf?ref=doc:{{ d.id }}" target="_blank">PDF</a>
+          {% if d.based_on and d.based_on != 'model' %}<a class="button small-btn" href="/documents/{{ d.id }}/diff">Changes</a>{% endif %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted">No cover letter for this job yet.</p>{% endif %}
+  <form method="post" action="/jobs/{{ job.id }}/cover-letter" class="actions">
+    <label class="muted small">Addressed to
+      <select name="contact_id">
+        <option value="">the hiring team</option>
+        {% for c in contacts if not c.do_not_contact %}<option value="{{ c.id }}" {{ 'selected' if loop.first and c.role == 'hiring_manager' }}>{{ c.name }} ({{ ROLE_LABELS.get(c.role, c.role) }})</option>{% endfor %}
+      </select>
+    </label>
+    <button type="submit" class="primary">Write cover letter</button>
+    <span class="muted small">The local model writes the five paragraphs from your resume, skills list and what is known about
+      {{ job.company }}; you review, edit and approve it. Nothing is sent.</span>
+  </form>
+</div>
+
 <h2>Emails</h2>
 {% if emails %}
 <table class="plain">

@@ -10,9 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from job_hunter import documents
-from job_hunter.cover_letters import CoverLetterDraft
 from job_hunter.db import Database
-from job_hunter.models import Match
 from job_hunter.sending import SendingSettings, send_due
 from job_hunter.web import create_app
 
@@ -44,19 +42,6 @@ class StubMailer:
     @contextmanager
     def connect(self):
         yield self
-
-
-class StubBackend:
-    def __init__(self):
-        self.calls = []
-
-    def ask(self, model, system, user, schema, temperature=0.0):
-        self.calls.append((model, system, user))
-        return CoverLetterDraft(
-            matches=[Match(need="SQL", resume_quote="Wrote the SQL pipelines in BigQuery")],
-            opening="I am applying for the Data Engineer role at Examplify.",
-            body=["I wrote the SQL pipelines in BigQuery and built data platforms."],
-            closing="I would welcome a conversation.")
 
 
 def client(demo, raw, **kwargs) -> TestClient:
@@ -142,6 +127,10 @@ def test_sending_attaches_the_approved_pdfs(setup):
     demo, raw, _ = setup
     db = Database(demo["db_path"])
     cover = documents.create(db, "cover_letter", "Cover · Samplesoft", "Dear Sam,\n\nHello.\n\nAlex")
+    documents.choose(db, raw, demo["due"], "cover_letter", f"doc:{cover}")
+    problems = documents.finalize(db, raw, demo["due"], "Alex Demo", Path(demo["db_path"]).parent / "attachments")
+    assert problems and "not approved yet" in problems[0]  # a letter is approved before it can go out
+    documents.approve(db, cover)
     for kind, ref in (("resume", "profile:lead"), ("cover_letter", f"doc:{cover}")):
         documents.choose(db, raw, demo["due"], kind, ref)
     assert "chosen but not prepared" in documents.unprepared(db, demo["due"])
@@ -181,6 +170,7 @@ def test_no_resume_is_remembered_and_placeholders_block_approval(setup):
     db = Database(demo["db_path"])
     letter = documents.create(db, "cover_letter", "Draft", documents.cover_letter_template(
         {"name": "Alex Demo"}, "Pat Clean", "Examplify", "Data Engineer"))
+    documents.approve(db, letter)
     response = c.post(f"/emails/{email_id}/decide", data={**form_for(c, email_id), "action": "approve",
                                                          "attach_resume": "", "attach_cover": f"doc:{letter}"},
                       follow_redirects=True)
@@ -215,16 +205,8 @@ def test_editor_saves_a_new_version_and_chooses_it(setup):
     assert "ai_engineer Examplify v2" in lib and "Resume versions" in lib
 
 
-def test_cover_letter_template_and_model_draft(setup):
+def test_cover_letter_template(setup):
     demo, raw, _ = setup
     page = client(demo, raw).get(f"/documents/new?kind=cover_letter&email={demo['clean']}").text
     assert "Dear Pat," in page and "Data Engineer role at Examplify" in page
-    assert "Draft with the model" in page
-    backend = StubBackend()
-    c = client(demo, raw, writer_factory=lambda: (backend, "writer-model"))
-    page = c.post("/documents/draft-cover", data={"email": demo["clean"]}).text
-    assert "Drafted by the local model" in page and "I would welcome a conversation." in page
-    model, system, user = backend.calls[0]
-    assert model == "writer-model" and "<resume>" in system and "alex@example.com" not in system + user
-    broken = client(demo, raw, writer_factory=lambda: (_ for _ in ()).throw(ConnectionError("no ollama")))
-    assert "no ollama" in broken.post("/documents/draft-cover", data={"email": demo["clean"]}).text
+    assert "Write with the model" in page

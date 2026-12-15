@@ -93,6 +93,14 @@ sender:
   calendar_url: ""     # a booking link, if you use one
   linkedin_url: ""
   process_url: ""      # public page or repository explaining how this pipeline works
+  # Cover letter header (see README, "Cover letters"). Leave blank what you do not want shown.
+  credentials: ""      # e.g. Ph.D., printed after your name
+  github_url: ""
+  city: ""             # e.g. Seattle, WA
+  address: ""          # street address; printed only if cover_letter.include_address is true
+
+cover_letter:
+  include_address: false
 
 outreach:
   # The experiment: the same paragraphs in two orders. Each new contact gets whichever version

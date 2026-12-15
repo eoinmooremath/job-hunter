@@ -193,13 +193,26 @@ def create_app(db_path: str | Path, config_path: str | Path = "config.yaml", raw
     def followups(db: Database) -> list:
         return db.followups_due(to_utc_iso(now() - timedelta(days=follow_up_days())))
 
-    def cover_writer():
-        """The model-written cover letter step, when that module is installed (it may not be yet)."""
-        try:
-            from .. import cover_letters
-        except ImportError:
-            return None
-        return getattr(cover_letters, "write_cover_letter", None)
+    def letter_checks(db: Database, markdown: str, job_id: int | None, base_doc) -> dict:
+        """Warnings, sources and evidence for a cover letter saved from the editor."""
+        from .. import cover_letters
+
+        resume, posting = "", ""
+        if job_id is not None:
+            try:
+                material = cover_letters.gather(db, raw(), job_id)
+                resume, posting = material.resume, material.posting
+            except ValueError:
+                pass
+        if not resume:
+            sources = documents.resume_sources(raw())
+            resume = sources[0].read() if sources else ""
+        warnings = cover_letters.check_text(markdown, resume, posting)
+        if base_doc is not None and (base_doc["based_on"] == "model" or documents.json_list(base_doc["evidence"])):
+            warnings.append("Edited by hand: new claims are not traced to resume lines. Read it against your resume.")
+        return {"warnings": warnings,
+                "sources": documents.json_list(base_doc["sources"]) if base_doc is not None else [],
+                "evidence": documents.json_list(base_doc["evidence"]) if base_doc is not None else []}
 
     def resume_options(db: Database) -> list[tuple[str, str]]:
         """(ref, label) for every resume: those in config.yaml first, then versions made here."""
@@ -318,7 +331,8 @@ def create_app(db_path: str | Path, config_path: str | Path = "config.yaml", raw
             raise HTTPException(404, f"No job with id {job_id}")
         stored = db.analysis_row(job_id)
         analysis = read_analysis(stored["analysis_json"] if stored else None)
-        return render(request, db, "job.html", job=row, stored=stored, analysis=analysis,
+        letters = [d for d in documents.listing(db, "cover_letter") if d["job_id"] == job_id]
+        return render(request, db, "job.html", job=row, stored=stored, analysis=analysis, letters=letters,
                       contacts=db.contacts(job_id), emails=db.emails_for_job(job_id))
 
     # ---- review queue -----------------------------------------------------------------
@@ -611,15 +625,21 @@ def create_app(db_path: str | Path, config_path: str | Path = "config.yaml", raw
             name = documents.version_name(db, "Resume")
         return render(request, db, "document_edit.html", kind=kind, base=base, email=row, text=text, doc_name=name,
                       problem=problem, bases=documents.listing(db, kind), sources=documents.resume_sources(raw()),
-                      start=start, can_draft=cover_writer() is not None)
+                      start=start)
 
     @app.post("/documents")
     def document_create(kind: str = Form(...), name: str = Form(""), markdown: str = Form(""), base: str = Form(""),
                         email: str = Form(""), job_specific: str = Form(""), db: Database = Depends(get_db)):
         row = db.email(int(email)) if email.isdigit() else None
         job_id = row["job_id"] if row and (kind == "cover_letter" or job_specific) else None
+        base_doc = documents.get(db, int(base[4:])) if base.startswith("doc:") and base[4:].isdigit() else None
+        if job_id is None and base_doc is not None and kind == "cover_letter":
+            job_id = base_doc["job_id"]  # an edit of a job's letter stays that job's letter
+        extra = {}
+        if kind == "cover_letter":
+            extra = letter_checks(db, markdown, job_id, base_doc)
         try:
-            doc_id = documents.create(db, kind, name, markdown, based_on=base, job_id=job_id)
+            doc_id = documents.create(db, kind, name, markdown, based_on=base, job_id=job_id, **extra)
         except ValueError as exc:
             return redirect("/documents", err=str(exc))
         if row is not None and row["status"] == "draft":
@@ -637,40 +657,52 @@ def create_app(db_path: str | Path, config_path: str | Path = "config.yaml", raw
         config = Config.model_validate(raw())
         return build_backend(config.llm), (config.llm.draft_model or config.llm.parse_model)
 
-    @app.post("/documents/draft-cover", response_class=HTMLResponse)
-    def draft_cover(request: Request, email: int = Form(...), db: Database = Depends(get_db)):
-        from ..config import SenderSettings
+    @app.post("/jobs/{job_id}/cover-letter")
+    def write_letter(job_id: int, contact_id: str = Form(""), email: str = Form(""), db: Database = Depends(get_db)):
+        """Have the model write this job's cover letter, store it as a draft, and open it."""
+        from .. import cover_letters
         from ..llm import LLMError
 
-        write = cover_writer()
-        row = email_or_404(db, email)
-        source = documents.resume_named(raw(), row["resume"]) or documents.resume_sources(raw())[0]
-        stored = db.analysis_row(row["job_id"])
+        if db.job(job_id) is None:
+            raise HTTPException(404, f"No job with id {job_id}")
+        row = db.email(int(email)) if email.isdigit() else None
+        cid = int(contact_id) if contact_id.isdigit() else (row["contact_id"] if row else None)
+        back = f"/jobs/{job_id}" if row is None else f"/review#email-{row['id']}"
         try:
-            analysis = json.loads(stored["analysis_json"]) if stored else {}
-        except ValueError:
-            analysis = {}
-        sender_raw = raw().get("sender") if isinstance(raw().get("sender"), Mapping) else {}
-        problem, letter = "", None
-        if write is None:
-            problem = "The cover letter writer is not installed."
-        elif not source.read():
-            problem = f"The resume file {source.path} is missing or empty."
-        else:
-            try:
-                backend, model = writer()
-                letter = write(backend, model, db.job(row["job_id"]), analysis if isinstance(analysis, dict) else {},
-                               source.read(), SenderSettings.model_validate(sender_raw or {}),
-                               contact_name=row["contact_name"], self_title=source.title, today=now().date())
-            except LLMError as exc:
-                problem = f"The model could not write it: {exc}"
-            except Exception as exc:  # noqa: BLE001 - a bad config or a dead model server is shown, not raised
-                problem = f"Could not draft with the model: {type(exc).__name__}: {exc}"
-        return render(request, db, "document_edit.html", kind="cover_letter", base="", email=row,
-                      text=letter.markdown if letter else "", doc_name=f"Cover letter · {row['company']}",
-                      problem=problem, warnings=letter.warnings if letter else [],
-                      bases=documents.listing(db, "cover_letter"), sources=documents.resume_sources(raw()),
-                      start="model", can_draft=True)
+            material = cover_letters.gather(db, raw(), job_id, cid)
+            if not material.resume:
+                return redirect(back, err="Not written: " + material.notes[0])
+            backend, model = writer()
+            source = documents.resume_named(raw(), material.resume_name)
+            letter = cover_letters.write_cover_letter(backend, model, material, raw(), today=now().date(),
+                                                      self_title=source.title if source else "")
+        except LLMError as exc:
+            return redirect(back, err=f"The model could not write it: {exc}")
+        except Exception as exc:  # noqa: BLE001 - a bad config or a stopped model server is shown, not raised
+            return redirect(back, err=f"Could not write the cover letter: {type(exc).__name__}: {exc}")
+        job = db.job(job_id)
+        name = f"Cover letter · {job['company']}"
+        if documents.latest_cover_letter(db, job_id, approved_only=False) is not None:
+            name = documents.version_name(db, name)
+        doc_id = documents.create(db, "cover_letter", name, letter.markdown, based_on="model", job_id=job_id, warnings=letter.warnings,
+                                  sources=letter.sources, evidence=letter.evidence)
+        if row is not None and row["status"] == "draft":
+            documents.choose(db, raw(), row["id"], "cover_letter", f"doc:{doc_id}")
+        notes = " ".join(letter.notes)
+        return redirect(f"/documents/{doc_id}", msg="Written by the local model. Read it, edit it if needed, then "
+                                                    "approve it below." + (f" Note: {notes}" if notes else ""))
+
+    @app.post("/documents/{doc_id}/approve")
+    def approve_document(doc_id: int, checked: str = Form(""), db: Database = Depends(get_db)):
+        try:
+            documents.approve(db, doc_id, checked=bool(checked))
+        except documents.NeedsCheck:
+            return redirect(f"/documents/{doc_id}", err="This letter has points to check: tick \"I've checked these\" "
+                                                        "to approve it.")
+        except ValueError as exc:
+            return redirect("/documents", err=str(exc))
+        return redirect(f"/documents/{doc_id}", msg="Approved. It can now be attached to emails and used in "
+                                                    "applications.")
 
     @app.post("/documents/preview", response_class=HTMLResponse)
     def document_preview(markdown: str = Form("")):
@@ -694,6 +726,9 @@ def create_app(db_path: str | Path, config_path: str | Path = "config.yaml", raw
             "JOIN emails e ON e.id = a.email_id JOIN contacts c ON c.id = e.contact_id JOIN jobs j ON j.id = e.job_id "
             "WHERE a.ref = ? ORDER BY a.email_id", (f"doc:{doc_id}",)).fetchall()
         return render(request, db, "document.html", doc=doc, html=Markup(documents.to_html(doc["markdown"])),
+                      warnings=documents.json_list(doc["warnings"]), sources=documents.json_list(doc["sources"]),
+                      evidence=documents.json_list(doc["evidence"]),
+                      job=db.job(doc["job_id"]) if doc["job_id"] else None,
                       base=documents.base_of(db, raw(), doc_id), used=used,
                       base_label=documents.label_for(db, raw(), documents.base_of(db, raw(), doc_id)))
 

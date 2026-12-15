@@ -33,6 +33,10 @@ Data scientist · sam.example@example.com · fictional, for the demo only
 ### Data Analyst, Brightside Logistics (2018 – 2021)
 - Wrote the SQL pipelines in BigQuery that replaced a weekly manual report
 
+## Education
+- Ph.D. in Statistics, Example University
+- Taught university statistics for fifteen years to mixed audiences
+
 ## Skills
 Python, SQL, dbt, Snowflake, BigQuery, experiment design
 """),
@@ -67,10 +71,117 @@ Sam Example
 """
 
 
+SKILLS_YAML = """skills:
+  - id: forecasting
+    name: Forecasting
+    level: core
+    years: 4
+    areas: [data, ai]
+    links:
+      - quote: Built and ran the forecasting service used for quarterly planning
+  - id: experiments
+    name: Experimentation
+    level: core
+    years: 4
+    areas: [data]
+    links:
+      - quote: Designed the experimentation framework six product teams use; ran over 120 A/B tests
+  - id: sql
+    name: SQL
+    level: core
+    years: 6
+    areas: [data, software]
+    links:
+      - quote: Wrote the SQL pipelines in BigQuery that replaced a weekly manual report
+  - id: teaching
+    name: Teaching
+    level: expert
+    years: 15
+    areas: [communication]
+    links:
+      - quote: Taught university statistics for fifteen years to mixed audiences
+"""
+
+BRIEF = """---
+contact_id: {contact_id}
+name: Dana Lee
+company: Northwind Analytics
+identity: confirmed
+researched: 2026-12-10
+---
+## Who they are
+- Directs data science at Northwind Analytics [S1]
+
+## The company
+- Northwind Analytics builds demand forecasts for regional grocery chains [S2]
+- It announced a planning product for small stores this year [S3]
+
+## What they have made or said in public
+- Spoke about forecast accuracy at a meetup [S1]
+
+## Common ground
+- Both work on forecasting for planning [S1]
+
+## Communication style
+- Short, concrete posts [S1]
+
+## Openers
+1. Her talk on forecast accuracy [S1]
+2. The small-store planning product [S3]
+
+## Uncertain or left out
+- Nothing personal is used.
+
+## Sources
+[S1] https://example.com/people/dana-lee Team page
+[S2] https://northwind.example.com/about About page
+[S3] https://example.com/press/northwind-planning Press release
+"""
+
+
 def demo_raw_config(folder: Path) -> dict:
-    """The demo's config: sending off, and its own made-up resumes in `folder`."""
-    return {**RAW_CONFIG, "resumes": [{"name": name, "path": str(folder / "resumes" / f"{name}.md"), "title": title}
-                                      for name, (title, _) in RESUMES.items()]}
+    """The demo's config: sending off, and its own made-up resumes and skills list in `folder`."""
+    return {**RAW_CONFIG,
+            "sender": {**SENDER, "credentials": "Ph.D.", "phone": "555 0100", "city": "Springfield",
+                       "github_url": "https://example.com/sam-example"},
+            "skills_path": str(folder / "skills.yaml"),
+            "resumes": [{"name": name, "path": str(folder / "resumes" / f"{name}.md"), "title": title}
+                        for name, (title, _) in RESUMES.items()]}
+
+
+class DemoWriter:
+    """Stands in for the local model in the demo: it builds the five paragraphs from the material in
+    the prompt (its first quotes and company line), so the whole flow can be tried without Ollama."""
+
+    def ask(self, model, system, user, schema, temperature=0.0):
+        import re
+
+        from ..cover_letters import CoverLetterDraft, Paragraph
+
+        quotes = re.findall(r'^\s*-\s+"(.+)"$', user, flags=re.M)
+        facts = re.findall(r"^\[(\w+)\] (.+)$", user, flags=re.M)
+        role = re.search(r"^Role: (.+)$", user, flags=re.M).group(1)
+        company = re.search(r"^Company: (.+)$", user, flags=re.M).group(1)
+        talk = [q for q in quotes if "Taught" in q]
+        work = [q for q in quotes if q not in talk] or ["(no resume line)"]
+        sid, fact = facts[0] if facts else ("P", f"{company} is hiring for this role")
+        lower = lambda s: s[:1].lower() + s[1:]  # noqa: E731
+        return CoverLetterDraft(
+            opening=f"I am applying for the {role} role at {company}. {fact}, which is the kind of planning work "
+                    "my models support.",
+            opening_source=sid,
+            main_proof=Paragraph(text=f"For your first requirement: I {lower(work[0])}.", resume_quotes=work[:1]),
+            second_proof=Paragraph(text=f"I also {lower(work[1 % len(work)])}.", resume_quotes=work[1:2] or work[:1]),
+            communication=Paragraph(text=("My Ph.D. and teaching taught me to explain technical work to mixed "
+                                          "audiences: I " + lower(talk[0]) + ".") if talk else
+                                    "My Ph.D. taught me to explain technical work to mixed audiences.",
+                                    resume_quotes=talk[:1]),
+            closing="I would bring careful forecasting work to your team, and would welcome a conversation.",
+        )
+
+
+def demo_writer() -> tuple:
+    return DemoWriter(), "demo-writer"
 
 
 class NotConnected:
@@ -126,17 +237,17 @@ PLAN = [
 CHECKS = [
     {"requirement": "4+ years building production ML or analytics", "required": True, "verdict": "met",
      "evidence": "Built and ran the forecasting service used for quarterly planning", "claimed": "met",
-     "skill": "Production ML systems"},
+     "skill": "forecasting"},
     {"requirement": "Strong SQL and Python", "required": True, "verdict": "met",
-     "evidence": "Wrote the SQL pipelines in BigQuery", "claimed": "met", "skill": "SQL"},
+     "evidence": "Wrote the SQL pipelines in BigQuery", "claimed": "met", "skill": "sql"},
     {"requirement": "Experience with causal inference", "required": True, "verdict": "partly",
-     "evidence": "ran over 120 A/B tests", "claimed": "met", "skill": "Experimentation"},
+     "evidence": "ran over 120 A/B tests", "claimed": "met", "skill": "experiments"},
     {"requirement": "10+ years leading ML teams", "required": True, "verdict": "missing", "claimed": "partly",
      "too_few_years": True, "note": "Asks for at least twice the years your skills list shows."},
     {"requirement": "Kubernetes", "required": False, "verdict": "missing", "claimed": "partly",
      "note": 'The model called this partly, but its quote is not in the resume: "deployed on k8s"'},
     {"requirement": "dbt", "required": False, "verdict": "met", "evidence": "own the dbt and Snowflake models",
-     "claimed": "met", "skill": "dbt"},
+     "claimed": "met", "skill": ""},
 ]
 
 BODY = """Hi {first},
@@ -160,6 +271,7 @@ def seed_demo(folder: Path) -> Path:
     (folder / "resumes").mkdir(exist_ok=True)
     for name, (_, text) in RESUMES.items():
         (folder / "resumes" / f"{name}.md").write_text(text, encoding="utf-8")
+    (folder / "skills.yaml").write_text(SKILLS_YAML, encoding="utf-8")
     drafts = folder / "drafts"
     drafts.mkdir(exist_ok=True)
     db_path = folder / "demo.db"
@@ -214,6 +326,10 @@ def _seed(db: Database, drafts: Path) -> None:
                         role, 80, "Title matches the team that is hiring.", "hunter")
         contact_ids.append(db.conn.execute("SELECT id FROM contacts WHERE email = ?", (_address(name),)).fetchone()[0])
 
+    leads = Path(db.path).parent / "leads"
+    leads.mkdir(exist_ok=True)
+    (leads / f"{contact_ids[0]}-dana-lee.md").write_text(BRIEF.replace("{contact_id}", str(contact_ids[0])),
+                                                         encoding="utf-8")
     variants = ["disclosure_late", "disclosure_early"]
     for i, (person, fate, warnings) in enumerate(PLAN):
         job_index, name, _, _ = PEOPLE[person]
@@ -260,13 +376,13 @@ def _seed(db: Database, drafts: Path) -> None:
         db.set_outcome(first_sent["id"], "callback", "call booked for Thursday")
     from .. import documents
 
-    base = documents.create(db, "cover_letter", "Cover letter (base)", BASE_COVER)
+    base = documents.create(db, "cover_letter", "Cover letter (base)", BASE_COVER, status="approved")
     specific = documents.create(
         db, "cover_letter", "Cover letter · Northwind Analytics",
         BASE_COVER.replace("Dear Hiring Team,", "Dear Dana,").replace(
             "I build experimentation", "I am writing about the Senior Data Scientist role at Northwind Analytics. I build "
             "experimentation").replace("every week.", "every week, which is the work your team describes."),
-        based_on=f"doc:{base}", job_id=job_ids[0])
+        based_on=f"doc:{base}", job_id=job_ids[0], status="approved")
     tailored = documents.create(
         db, "resume", "standard v2 Northwind",
         RESUMES["standard"][1].replace("## Skills", "## Selected results\n- Cut planning error with the forecasting "

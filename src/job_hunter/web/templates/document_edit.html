@@ -5,10 +5,7 @@
 <h1>{{ 'New resume version' if kind == 'resume' else 'Cover letter' }}
   {% if email %}<span class="muted small-h">for {{ email.contact_name }} at {{ email.company }} · {{ email.job_title }}</span>{% endif %}</h1>
 {% if problem %}<div class="flash err">{{ problem }}</div>{% endif %}
-{% if start == 'model' and not problem %}<div class="flash ok">Drafted by the local model from your resume and the posting. Read it
-  against your resume, edit, then save.</div>{% endif %}
-{% if warnings %}<div class="warnbox"><b>Check before using it ({{ warnings|length }}):</b>
-  <ul>{% for w in warnings %}<li>{{ w }}</li>{% endfor %}</ul></div>{% endif %}
+
 
 <form method="get" action="/documents/new" class="filters">
   <input type="hidden" name="kind" value="{{ kind }}">
@@ -21,9 +18,9 @@
     </select>
   </label>
   <noscript><button>Load</button></noscript>
-  {% if kind == 'cover_letter' and email and can_draft %}
-  <button type="submit" formaction="/documents/draft-cover" formmethod="post" name="email" value="{{ email.id }}" class="secondary"
-    title="Have the local model write a first draft from your resume and this posting">Draft with the model</button>
+  {% if kind == 'cover_letter' and email %}
+  <button type="submit" formaction="/jobs/{{ email.job_id }}/cover-letter" formmethod="post" name="email" value="{{ email.id }}" class="secondary"
+    title="Have the local model write the letter from your resume, skills list and the company">Write with the model</button>
   {% endif %}
 </form>
 

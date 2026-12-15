@@ -228,13 +228,7 @@ Each email can carry one resume and one cover letter as PDFs.
   stores a new version in the database and leaves your resume files alone; it can be kept for
   that company only. Versions are never edited in place, so an approved email keeps the version
   it was approved with.
-- **Cover letters.** Write a base cover letter once (Resumes & letters, "New base cover
-  letter"), then make a version of it for each job from the draft's card ("Write one", start
-  from the base). "Draft with the model" has your local model write a first draft from your
-  resume and the posting, with the same checks as email drafts (evidence quoted word for word
-  from the resume, no numbers that are not in the resume or posting, no stock phrases); the
-  letter header, date, greeting and sign-off are added by code. A letter that still contains a
-  `<placeholder>` cannot be approved.
+- **Cover letters.** See below. Only an approved cover letter can be attached.
 - **Changes.** Every version can be compared with the one it was made from (or any other):
   added and removed lines, and the changed words inside a line.
 - **What goes out.** The PDFs are made when you approve, so what you approved is what is
@@ -310,6 +304,46 @@ its `In-Reply-To` or `References` header, or failing that by the sender's addres
 recorded on the email's timeline once, and its outcome becomes "replied" if none was set. A
 delivery failure notice that quotes the email marks it "bounced". Set callbacks and interviews by
 hand on the email's page.
+
+### Cover letters
+
+"Write cover letter" on a job's page has your local model (`llm.draft_model`) write a letter in a
+fixed structure:
+
+1. A header from `sender` in config.yaml: your name and `credentials` (for example "Ph.D."),
+   email, phone, `github_url`, `linkedin_url` and `city`. Your street address (`sender.address`)
+   is printed only with `cover_letter.include_address: true`. Keep it in config.yaml, which is
+   git-ignored.
+2. The date, and "Dear First Last and the Company Hiring Team," when a contact is chosen, or
+   "Dear Hiring Team at Company,".
+3. Five paragraphs: the role and company, with one line on what the company does, cited from a
+   source; your strongest current proof against the posting's top requirements; a second proof;
+   your Ph.D. and teaching, framed as explaining technical work to mixed audiences (never as
+   engineering experience); and a short close. Then "Sincerely," and your name.
+
+The code writes the header, date, greeting and sign-off. The model writes the five paragraphs
+from this material only:
+
+- the posting's requirement checklist, with each requirement's matched skill;
+- for those skills, the `links` quotes in `data/skills.yaml` that appear in the resume chosen for
+  the job;
+- what the company does, from the `## The company` section of a lead brief in `data/leads/` when
+  one exists, else the posting. The company website, the posting and the brief's cited sources are
+  kept with the letter as its sources list (shown in the dashboard, not printed).
+
+Checks, shown on the letter's page, which must be ticked before the letter can be approved:
+
+- every resume line the model cites must be in the resume, and should be one linked to the matched skills;
+- numbers only from the resume or the posting;
+- the company line must cite one of the sources;
+- paragraph 4 must not present teaching as engineering experience;
+- no stock phrases ("express my interest", "excited", "passionate", "leverage", "perfect match",
+  "innovative", ...) and no placeholders;
+- about 350 words at most, and one page as a PDF.
+
+Edit a letter with "Edit as a new version". The edit is checked again (numbers, wording, length),
+keeps the sources, and is a new draft to approve. The newest approved letter for a job is what an
+email attaches and what `documents.packet_for_job` gives an application.
 
 ### Gmail
 

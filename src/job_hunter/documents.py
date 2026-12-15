@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import difflib
 import html
+import json
 import logging
 import re
 import sqlite3
@@ -62,8 +63,23 @@ MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024
 PLACEHOLDER = re.compile(r"<[^<>\n]{3,}>")  # the cover letter template's <write this> markers  # an attachment bigger than this is refused, not sent
 
 
+# Added after the first version: what a cover letter rests on and whether it was approved.
+ADDED_COLUMNS = [
+    ("documents", "status", "TEXT NOT NULL DEFAULT ''"),          # '' | draft | approved (cover letters)
+    ("documents", "warnings", "TEXT NOT NULL DEFAULT '[]'"),      # JSON list, as on email drafts
+    ("documents", "sources", "TEXT NOT NULL DEFAULT '[]'"),       # JSON list of {id, url, label}
+    ("documents", "evidence", "TEXT NOT NULL DEFAULT '[]'"),      # JSON list of resume quotes used
+    ("documents", "approved_at", "TEXT"),
+]
+
+
 def ensure(db: Database) -> None:
     db.conn.executescript(SCHEMA)
+    for table, column, definition in ADDED_COLUMNS:
+        existing = {row["name"] for row in db.conn.execute(f"PRAGMA table_info({table})")}
+        if column not in existing:
+            db.conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+    db.conn.commit()
 
 
 # ---- resumes from config.yaml ------------------------------------------------------------------
@@ -104,7 +120,10 @@ def resume_named(raw: Mapping | None, name: str) -> ResumeSource | None:
 # ---- stored documents ---------------------------------------------------------------------------
 
 
-def create(db: Database, kind: str, name: str, text: str, based_on: str = "", job_id: int | None = None) -> int:
+def create(db: Database, kind: str, name: str, text: str, based_on: str = "", job_id: int | None = None,
+           status: str = "", warnings: list[str] | None = None, sources: list[dict] | None = None,
+           evidence: list[str] | None = None) -> int:
+    """Store a new document. A cover letter starts as a draft that must be approved before use."""
     if kind not in KINDS:
         raise ValueError(f"unknown document kind {kind!r}")
     text = text.replace("\r\n", "\n").strip()
@@ -112,9 +131,13 @@ def create(db: Database, kind: str, name: str, text: str, based_on: str = "", jo
         raise ValueError("The document is empty.")
     ensure(db)
     name = " ".join(name.split()) or KIND_LABELS[kind]
+    if kind == "cover_letter" and not status:
+        status = "draft"
     cur = db.conn.execute(
-        "INSERT INTO documents (kind, name, markdown, based_on, job_id, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-        (kind, name, text, based_on, job_id, now()),
+        "INSERT INTO documents (kind, name, markdown, based_on, job_id, created_at, status, warnings, sources, "
+        "evidence) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (kind, name, text, based_on, job_id, now(), status, json.dumps(warnings or []), json.dumps(sources or []),
+         json.dumps(evidence or [])),
     )
     db.conn.commit()
     return cur.lastrowid
@@ -123,6 +146,59 @@ def create(db: Database, kind: str, name: str, text: str, based_on: str = "", jo
 def get(db: Database, doc_id: int) -> sqlite3.Row | None:
     ensure(db)
     return db.conn.execute("SELECT * FROM documents WHERE id = ?", (doc_id,)).fetchone()
+
+
+class NeedsCheck(Exception):
+    """A cover letter has warnings and was approved without saying they were checked."""
+
+    def __init__(self, warnings: list[str]):
+        super().__init__("document has warnings")
+        self.warnings = warnings
+
+
+def json_list(value: str | None) -> list:
+    try:
+        data = json.loads(value or "[]")
+    except ValueError:
+        return []
+    return data if isinstance(data, list) else []
+
+
+def approve(db: Database, doc_id: int, checked: bool = False) -> None:
+    """Approve a cover letter for use, as emails are approved: past warnings only with `checked`."""
+    row = get(db, doc_id)
+    if row is None:
+        raise ValueError(f"no document {doc_id}")
+    warnings = json_list(row["warnings"])
+    if warnings and not checked:
+        raise NeedsCheck(warnings)
+    db.conn.execute("UPDATE documents SET status = 'approved', approved_at = ? WHERE id = ?", (now(), doc_id))
+    db.conn.commit()
+
+
+def latest_cover_letter(db: Database, job_id: int, approved_only: bool = True) -> sqlite3.Row | None:
+    """The newest cover letter for a job (approved, by default): what an application packet uses."""
+    ensure(db)
+    sql = "SELECT * FROM documents WHERE kind = 'cover_letter' AND job_id = ?"
+    if approved_only:
+        sql += " AND status = 'approved'"
+    return db.conn.execute(sql + " ORDER BY created_at DESC, id DESC LIMIT 1", (job_id,)).fetchone()
+
+
+def packet_for_job(db: Database, raw: Mapping | None, job_id: int) -> dict[str, tuple[bytes, str]]:
+    """PDFs for applying to a job (apply-autofill): the resume the job was scored against and the
+    newest approved cover letter, as {"resume": (bytes, name), "cover_letter": (bytes, name)}."""
+    out: dict[str, tuple[bytes, str]] = {}
+    row = db.conn.execute("SELECT resume FROM job_analysis WHERE job_id = ?", (job_id,)).fetchone()
+    sources = resume_sources(raw)
+    source = resume_named(raw, row["resume"]) if row and row["resume"] else None
+    source = source or (sources[0] if sources else None)
+    if source is not None and (source.pdf or source.read()):
+        out["resume"] = pdf_for(db, raw, f"profile:{source.name}")
+    letter = latest_cover_letter(db, job_id)
+    if letter is not None:
+        out["cover_letter"] = pdf_for(db, raw, f"doc:{letter['id']}")
+    return out
 
 
 def listing(db: Database, kind: str | None = None) -> list[sqlite3.Row]:
@@ -202,7 +278,11 @@ def to_html(text: str) -> str:
 
 def render_pdf(text: str, title: str = "") -> bytes:
     """A clean one-column PDF of a Markdown document."""
-    pdf = FPDF(format="A4")
+    return bytes(_build_pdf(text, title).output())
+
+
+def _build_pdf(text: str, title: str = "") -> FPDF:
+    pdf = FPDF(format="Letter")
     pdf.set_margins(18, 16, 18)
     pdf.set_auto_page_break(True, margin=16)
     family = "helvetica"
@@ -221,14 +301,20 @@ def render_pdf(text: str, title: str = "") -> bytes:
     pdf.set_font(family, size=10.5)
     ink, accent = "#1d1d1f", "#1b4f9c"
     styles = {
-        "h1": TextStyle(font_family=family, font_style="B", font_size_pt=19, color=ink, t_margin=0, b_margin=2),
+        "h1": TextStyle(font_family=family, font_style="B", font_size_pt=19, color=ink, t_margin=0, b_margin=0),
         "h2": TextStyle(font_family=family, font_style="B", font_size_pt=12.5, color=accent, t_margin=5, b_margin=1.5),
         "h3": TextStyle(font_family=family, font_style="B", font_size_pt=11, color=ink, t_margin=3, b_margin=1),
         "h4": TextStyle(font_family=family, font_style="B", font_size_pt=10.5, color=ink, t_margin=2, b_margin=1),
     }
-    pdf.write_html(to_html(text), font_family=family, li_prefix_color=(90, 90, 90), tag_styles=styles,
+    body = re.sub(r"<(p|li)>", r'<\1 line-height="1.35">', to_html(text))  # easier to read than fpdf2's default
+    pdf.write_html(body, font_family=family, li_prefix_color=(90, 90, 90), tag_styles=styles,
                    warn_on_tags_not_matching=False)
-    return bytes(pdf.output())
+    return pdf
+
+
+def page_count(text: str) -> int:
+    """How many pages `text` takes as a PDF."""
+    return _build_pdf(text).pages_count
 
 
 def pdf_for(db: Database, raw: Mapping | None, ref: str) -> tuple[bytes, str]:
@@ -286,6 +372,11 @@ def finalize(db: Database, raw: Mapping | None, email_id: int, sender_name: str,
         if row["ref"] == NONE:
             continue
         try:
+            if row["ref"].startswith("doc:"):
+                doc = get(db, int(row["ref"][4:]))
+                if doc is not None and doc["kind"] == "cover_letter" and doc["status"] != "approved":
+                    problems.append(f"{KIND_LABELS[kind]}: \"{doc['name']}\" is not approved yet; approve it on its page")
+                    continue
             _, text = source_text(db, raw, row["ref"])
             if PLACEHOLDER.search(text):
                 problems.append(f"{KIND_LABELS[kind]}: it still has a <placeholder> to fill in")
