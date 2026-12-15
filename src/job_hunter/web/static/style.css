@@ -337,3 +337,28 @@ label.check-plain { display: inline-flex; gap: 8px; align-items: center; margin-
 .diff ins { background: var(--green-bg); color: var(--green-ink); text-decoration: none; border-radius: 3px; font-weight: 600; }
 .diff-counts { display: inline-flex; gap: 6px; }
 @media (max-width: 1100px) { .editor { grid-template-columns: 1fr; } .doc-preview, .editor textarea { min-height: 300px; } }
+.banner { background: var(--amber-bg); color: var(--amber-ink); border-radius: 6px; padding: 4px 8px; margin-bottom: 8px; text-align: center; }
+
+/* ---- application packets ---- */
+.app-draft { background: var(--blue-bg); color: var(--blue-ink); }
+.app-approved { background: var(--amber-bg); color: var(--amber-ink); }
+.app-submitted { background: var(--green-bg); color: var(--green-ink); }
+.app-rejected { background: var(--gray-bg); color: var(--gray-ink); }
+.realform { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px;
+  margin: 0 0 12px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; box-shadow: var(--shadow); }
+a.button { display: inline-block; padding: 6px 12px; border-radius: 6px; text-decoration: none; }
+a.button.primary { background: var(--accent-fill); color: var(--on-accent); }
+.pfield { background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--line-strong);
+  border-radius: 8px; padding: 8px 12px; margin: 8px 0; }
+.pfield.src-profile, .pfield.src-rule { border-left-color: var(--green-ink); }
+.pfield.src-model { border-left-color: var(--blue-ink); }
+.pfield.src-you { border-left-color: var(--faint); }
+.pfield.needs { border-left-color: var(--amber-ink); background: var(--amber-bg); }
+.pfield input[type=text], .pfield textarea, .pfield select { display: block; width: 100%; margin: 4px 0; }
+.plabel { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+.badge.req { background: var(--red-bg); color: var(--red-ink); }
+.badge.src { background: var(--gray-bg); color: var(--gray-ink); }
+.choices { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 4px 0; font-size: 13px; }
+.reserved { font-size: 13px; padding: 4px 0; color: var(--amber-ink); }
+ul.fwarn { margin: 4px 0 0 18px; padding: 0; color: var(--amber-ink); font-size: 13px; }
+.badge.sensitive { background: var(--violet-bg); color: var(--violet-ink); }

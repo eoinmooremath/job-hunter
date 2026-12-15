@@ -8,6 +8,9 @@
   · <span class="badge js-{{ job.status }}">{{ job.status }}</span>
   {% if (job.apply_url or job.url)|safe_url %}· <a href="{{ (job.apply_url or job.url)|safe_url }}" target="_blank" rel="noopener noreferrer">posting &#8599;</a>{% endif %}
 </p>
+{% if application %}<p class="meta">Application: <a href="/applications/{{ application.id }}">packet #{{ application.id }}</a>
+  <span class="badge app-{{ application.status }}">{{ APP_STATUS.get(application.status, application.status) }}</span></p>
+{% else %}<p class="meta muted">No application packet. <code>job-hunter apply {{ job.id }}</code> builds one.</p>{% endif %}
 
 {% if not stored %}
 <p class="muted">Not analysed yet.</p>

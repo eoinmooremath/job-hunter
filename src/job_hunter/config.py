@@ -151,6 +151,8 @@ class Config(BaseModel):
     # Your skills with your own levels and years. When the file exists, fit is scored from it
     # (see skills.py); otherwise from quotes of the resume.
     skills_path: str = "data/skills.yaml"
+    # Your standard answers for application forms (see applicant.example.yaml).
+    applicant_path: str = "data/applicant.yaml"
     searches: list[Search] = Field(default_factory=list)
     filters: Filters = Field(default_factory=Filters)
     watchlist: list[WatchEntry] = Field(default_factory=list)

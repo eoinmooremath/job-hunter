@@ -1,0 +1,100 @@
+{% extends "base.html" %}
+{% block title %}Application {{ row.id }}{% endblock %}
+{% block content %}
+<p class="crumbs"><a href="/applications">Applications</a> /</p>
+<h1>{{ row.company }} · <a href="/jobs/{{ row.job_id }}">{{ row.job_title }}</a>
+  <span class="badge app-{{ row.status }}">{{ STATUS_LABELS.get(row.status, row.status) }}</span></h1>
+<p class="hint">Packet #{{ row.id }} for <a href="/jobs/{{ row.job_id }}">job {{ row.job_id }}</a> ·
+  {{ row.ats }} form · {{ row.resume or 'default' }} resume
+  {% if row.model %}· free text drafted by {{ row.model }}{% endif %}
+  · built {{ row.created_at|local(True) }}
+  {% if row.file_path %}· record copy (not read back): <code>{{ row.file_path }}</code>{% endif %}</p>
+
+<div class="realform">
+  <b>Nothing here is submitted.</b> When the answers are right, open the real form, enter them, attach the resume
+  and press submit yourself.
+  {% if row.apply_url|safe_url %}<a class="button primary" href="{{ row.apply_url|safe_url }}" target="_blank"
+     rel="noopener noreferrer">Open the real application form &#8599;</a>{% endif %}
+</div>
+
+{% for note in packet.notes %}<p class="hint">Note: {{ note }}</p>{% endfor %}
+
+<p class="muted small">{{ packet.answers|length }} fields: {{ counts.profile }} from your profile, {{ counts.rule }} by
+  rule, {{ counts.model }} drafted by the model, {{ counts.you }} edited by you, {{ needs|length }} left for you.</p>
+
+{% if warnings %}
+<div class="warnbox"><b>Check before approving ({{ warnings|length }}):</b>
+  <ul>{% for w in warnings %}<li>{{ w }}</li>{% endfor %}</ul></div>
+{% endif %}
+{% if needs %}
+<div class="warnbox"><b>Left for you ({{ needs|length }}):</b> answer these on the real form yourself.
+  <ul>{% for a in needs %}<li>{{ a.field.label }}{% if a.field.required %} <span class="badge req">required</span>{% endif %}</li>{% endfor %}</ul></div>
+{% endif %}
+
+{% set editable = row.status == 'draft' %}
+<form method="post" action="/applications/{{ row.id }}/decide" class="draft-form packet-form">
+  <label class="block">Resume to attach
+    <input type="text" name="resume_file" value="{{ packet.resume_file }}" {{ '' if editable else 'readonly' }}></label>
+
+  {% for a in packet.answers %}
+  {% set f = a.field %}{% set name = 'f' ~ loop.index0 %}
+  <div class="pfield src-{{ a.source }}{{ ' needs' if a.needs_you }}">
+    <div class="plabel">
+      <b>{{ f.label }}</b>
+      {% if f.required %}<span class="badge req">required</span>{% endif %}
+      <span class="badge src">{{ 'blank (optional)' if a.source == 'blank' and not a.needs_you else SOURCE_LABELS.get(a.source, a.source) }}</span>
+      {% if a.reserved %}<span class="badge sensitive">{{ 'voluntary' if a.reserved == 'voluntary' else 'agreement' }}</span>{% endif %}
+      <span class="muted small">{{ f.kind }}{% if f.section %} · {{ f.section }}{% endif %}</span>
+    </div>
+    {% if f.description %}<div class="muted small">{{ f.description }}</div>{% endif %}
+    {% if f.kind == 'long_text' %}
+      <textarea name="{{ name }}" rows="{{ [a.value.count('\n') + (a.value|length // 90) + 2, 4]|max }}" {{ '' if editable else 'readonly' }}>{{ a.value }}</textarea>
+    {% elif f.kind == 'multi_select' and f.options %}
+      <input type="hidden" name="{{ name }}__present" value="1">
+      <div class="choices">{% for o in f.options %}
+        <label><input type="checkbox" name="{{ name }}" value="{{ o.label }}" {{ 'checked' if o.label in a.value }} {{ '' if editable else 'disabled' }}> {{ o.label }}</label>
+      {% endfor %}</div>
+    {% elif f.kind in ('select', 'boolean') %}
+      <select name="{{ name }}" {{ '' if editable else 'disabled' }}>
+        <option value="">— blank —</option>
+        {% for label in (f.options|map(attribute='label')|list if f.options else ['Yes', 'No']) %}
+        <option value="{{ label }}" {{ 'selected' if label == a.value }}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    {% else %}
+      <input type="text" name="{{ name }}" value="{{ a.value }}" {{ '' if editable else 'readonly' }}>
+    {% endif %}
+    {% if a.note %}<div class="muted small">{{ a.note }}</div>{% endif %}
+    {% if a.warnings %}<ul class="fwarn">{% for w in a.warnings %}<li>{{ w }}</li>{% endfor %}</ul>{% endif %}
+    {% if a.evidence %}<details class="evidence"><summary>Resume passages it rests on</summary>
+      <ul>{% for q in a.evidence %}<li><q>{{ q }}</q></li>{% endfor %}</ul></details>{% endif %}
+  </div>
+  {% endfor %}
+
+  {% if editable %}
+  {% if warnings or needs %}
+  <label class="check"><input type="checkbox" name="checked" value="1" class="checked-box"> I've checked these warnings
+    and will answer the fields left for me on the real form</label>
+  {% endif %}
+  <div class="actions">
+    <button type="submit" name="action" value="save" class="secondary">Save edits</button>
+    <button type="submit" name="action" value="approve" class="primary needs-check">Approve: ready for me to submit by hand</button>
+  </div>
+  {% endif %}
+</form>
+
+<div class="actions">
+  {% if row.status in ('draft', 'approved') %}
+  <form method="post" action="/applications/{{ row.id }}/reject" class="inline confirm" data-confirm="Reject this packet?">
+    <button type="submit" class="danger">Reject</button></form>
+  {% endif %}
+  {% if row.status == 'approved' %}
+  <form method="post" action="/applications/{{ row.id }}/unapprove" class="inline"><button class="secondary">Back to review</button></form>
+  <form method="post" action="/applications/{{ row.id }}/submitted" class="inline confirm"
+        data-confirm="Record that you submitted this application yourself on the real form?">
+    <label>Submitted on <input type="date" name="submitted_on" value="{{ today }}"></label>
+    <button class="primary">I submitted it by hand</button></form>
+  {% endif %}
+  {% if row.submitted_at %}<span class="muted">Submitted by hand {{ row.submitted_at|local(True) }}.</span>{% endif %}
+</div>
+{% endblock %}

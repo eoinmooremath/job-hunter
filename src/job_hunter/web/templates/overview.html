@@ -20,6 +20,8 @@
     <div class="s">{{ rate(counts.replied, counts.sent - counts.bounced) }} of delivered</div></a>
   <a class="tile" href="/sent"><div class="n">{{ counts.callbacks }}</div><div class="l">Callbacks</div>
     <div class="s">{{ counts.interviews }} interview{{ '' if counts.interviews == 1 else 's' }}</div></a>
+  <a class="tile" href="/applications"><div class="n">{{ app_counts.get('submitted', 0) }}</div><div class="l">Applications submitted</div>
+    <div class="s">{{ app_counts.submitted_7d }} this week · {{ app_counts.get('draft', 0) }} to review, {{ app_counts.get('approved', 0) }} ready</div></a>
 </section>
 
 <div class="charts">

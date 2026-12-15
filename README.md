@@ -8,6 +8,7 @@ Finds job postings, works out who to contact about them, and (later) tracks the 
 | 2 | Find one or two people tied to each good posting, with verified work addresses | Built |
 | 3 | Draft emails and hold them for your approval | Built |
 | 3 | Send approved emails, track replies, dashboard | Built; not yet sent through a real mailbox |
+| 4 | Prepare application forms for you to check and submit by hand | Built for Ashby, Greenhouse and Lever; never submits |
 
 ## Setup
 
@@ -145,6 +146,7 @@ uv run job-hunter status      # counts and API credits used
 uv run job-hunter serve       # the dashboard, at http://127.0.0.1:8765
 uv run job-hunter send        # send approved emails that are due (dry unless sending is on)
 uv run job-hunter check-replies   # record replies found in the inbox
+uv run job-hunter apply 12    # prepare job 12's application form for you to check; submits nothing
 ```
 
 `job-hunter watch greenhouse stripe` adds a company board by hand. Boards are also added
@@ -237,6 +239,9 @@ and a dark theme (Auto follows the system; the switch is at the bottom of the si
   its timeline (drafted, approved, scheduled, sent, replies, outcomes, notes), lets you set the
   outcome by hand (replied, callback, interview, not interested, bounced) and add notes.
 - **Sending**: the sending settings, what is due, and a "Send due now" button.
+- **Applications**: application packets (see "Application packets"). Each field with its proposed
+  answer, where it came from, notes, warnings and resume evidence; edit and save, approve as ready
+  to submit by hand, and a link to the real form. Nothing is submitted from here.
 - **Resumes & letters**: your resumes, the versions made in the dashboard, and cover letters, each
   with a PDF and the changes from what it was made from.
 - **Follow-ups**: sent emails with no answer after `outreach.follow_up_days` (default 7), with a
@@ -266,6 +271,111 @@ An attachment on a first email to a stranger can make it more likely to be filte
 and some people do not open attachments from unknown senders. If replies are poor, try sending
 without one and offering the resume in the email instead; the dashboard records which emails
 carried what.
+
+## Application packets
+
+`job-hunter apply` prepares a job's application form for you to check. **It never submits an
+application**, and nothing in the program can: it reads the form, proposes an answer for every
+field, and you enter them on the real form and press submit yourself.
+
+```powershell
+uv run job-hunter apply 12                      # a stored job, by id
+uv run job-hunter apply https://jobs.ashbyhq.com/acme/<posting id>   # or a posting link
+uv run job-hunter apply 12 --no-model           # leave free-text questions blank
+uv run job-hunter apply 12 --rebuild            # replace the job's packet if it still needs review
+```
+
+The command only builds packets. Reviewing, editing, approving and marking them submitted happen
+on the dashboard's **Applications** page (`job-hunter serve`).
+
+First copy `applicant.example.yaml` to `data/applicant.yaml` (git-ignored) and fill it in: name,
+email, phone, location, links, where you may work and whether you need sponsorship, notice period,
+start date, salary expectation, how you usually find jobs, the resume file to upload for each
+resume profile, and your own answers to other recurring questions (`answers`, matched on words in
+the question). Two optional sections cover sensitive questions:
+
+- `demographics`: your own answers to voluntary self-identification questions (gender, race,
+  ethnicity, Hispanic or Latino, veteran status, disability, pronouns, sexual orientation, LGBTQ+).
+  Only what you write is used, matched to the form option that says the same thing ("Male" picks
+  "Male" or "Man"); anything you leave blank is left blank on the form, and nothing is inferred
+  from anything else. Demographic keys anywhere else in the file are refused.
+- `consents.agree_to_all`: when true, agreements, acknowledgements and consents (arbitration,
+  "I certify", privacy notices, AI notetakers) get their agreeing option ticked. Each one is still
+  flagged, so approving needs the "I've checked these" tick, and you should read them on the form.
+
+Each field is settled by the first of these that applies:
+
+| Step | Fields | Source shown |
+|---|---|---|
+| Voluntary and demographic questions (gender, race, veteran status, disability, pronouns, any EEO survey) | from your `demographics` section only; otherwise left blank and marked for you, even when the form calls them required | your profile, or blank: needs you |
+| Agreements and consents (arbitration, "I certify", privacy, AI notetakers) | ticked only with `consents.agree_to_all`, and flagged; otherwise left for you | your profile, or blank: needs you |
+| Cover letters, as an upload or a text box | only from `attachments.cover_letter_for_job`, which has none yet (the documents step on the dashboard branch will provide them); the model never writes one | blank: needs you |
+| Your own `answers` in applicant.yaml | matched on the label | your profile |
+| Standard fields: name, email, phone, links, location, current company, resume file | from applicant.yaml; the resume file comes from `attachments.resume_file_for_job`: the file listed for the resume profile chosen for this job, else that profile's text file with a warning | your profile |
+| Work authorization, sponsorship, notice period, start date, salary, how you heard | rules over applicant.yaml; the country is the one the question names, else the job's location; a country you have not listed is left blank | a rule |
+| Free-text questions ("Why do you want to work here?", "Tell us about...") | drafted by `llm.draft_model` from the job's resume and the posting only | drafted by the model |
+| Anything else | left blank; marked for you when the form requires it | blank: needs you |
+
+A drafted answer gets the same checks as the emails: every resume passage the model cites must be
+in your resume word for word, any number must appear in your resume, the posting or the question,
+and stock wording, placeholders and answers over the form's word limit are flagged. When the
+question asks for something your resume does not hold (quota figures, a puzzle, preferences), the
+model is told to leave it, and it is marked for you instead.
+
+The packet is stored in the database, and a read-only copy goes to `data/applications/` for your
+records (rewritten on every change; edits to it are not read back). Review it on the dashboard:
+
+- **Applications** lists packets in three groups: needs review, ready to submit, and submitted by
+  hand (rejected ones below), with links to each job and to the real form.
+- A packet's page shows every field with its answer, where it came from, notes, warnings and the
+  resume passages behind a drafted answer, and the resume file to attach. Edit any of them in
+  place and save; a choice must be one of the form's options. Approve marks it ready for you to
+  submit by hand; a packet with warnings or fields left for you needs the "I've checked these"
+  tick. Reject discards it.
+- Once you have submitted the real form yourself, "I submitted it by hand" records the date. The
+  overview counts applications submitted by hand, and a job's page links to its packet.
+
+### What each board gives
+
+| Board | Where the form comes from | Notes |
+|---|---|---|
+| Ashby | The public GraphQL the job page calls, `jobs.ashbyhq.com/api/non-user-graphql`, query `jobPosting` (the board API lists postings but not forms) | Sections of fields, each with path, title, type, required, help text and options. Standard fields have paths starting `_systemfield_` (name, email, resume, location); forms moved over from Greenhouse keep its names (`phone`, `question_123`). The EEO survey comes separately as `surveyForms`. Types seen: String, Email, Phone, LongText, Boolean, ValueSelect, MultiValueSelect, Location (a search box), Date, File. |
+| Greenhouse | The board API, `boards-api.greenhouse.io/v1/boards/<slug>/jobs/<id>?questions=true` | `questions` (one question can have two inputs: upload or paste the resume), `location_questions`, `compliance` (US EEO), `demographic_questions` (a newer survey that some boards mark required but that always offers "I don't wish to answer"), `data_compliance` (GDPR consent). Yes/No questions are selects with values 1 and 0. EU boards (`boards.eu.greenhouse.io`) are not handled yet. |
+| Lever | The posting's apply page, `jobs.lever.co/<slug>/<id>/apply`, read as HTML with one plain request (the postings API has no questions) | Standard inputs (`name`, `email`, `phone`, `location`, `org`, `urls[...]`, `resume`), custom questions in "cards" whose definition is JSON in a hidden input, and a voluntary EEO block on US postings. The page format is not an API and can change; the packet says so. The page has an hCaptcha on its submit button, which nothing here touches. |
+
+Run live (2026-12-14), with made-up applicant data and the fictional resume in tests/fixtures:
+packets for Ashby postings at Linear, OpenAI and Ramp and a Greenhouse posting at Discord, and the
+form reads above for all three boards. The dashboard pages were checked in a browser against that
+data. With `muse-glimmer:30b` the model declined every free-text question on the engineering and
+research forms (the resume is a data scientist's) and said what was missing; on Ramp's Data
+Scientist form it drafted one answer from the resume, which the checks flagged because it gave no
+evidence passages. Expect several minutes per answer when the model does not fit in GPU memory.
+Not run live: a packet built from your own profile.
+
+Where the document store plugs in: `src/job_hunter/applying/attachments.py` holds
+`resume_file_for_job` and `cover_letter_for_job`, the only two places a packet asks for
+documents. When the `documents` module (resume PDFs, approved cover letters) is merged, they can
+call it.
+
+### Later: filling the real form in a browser (not built)
+
+A later step could save the typing while still leaving the decision and the submit button to you:
+
+1. From an approved packet only, open its `apply_url` in a visible browser window that you
+   control (for example Playwright with a headed Chromium, or a browser extension), never headless.
+2. For each answer with a value, find the input by the board's key. Greenhouse and Lever inputs
+   carry the names stored as `key` (and `alt_keys`); Ashby's page is built by script, so its inputs
+   would have to be matched by label or by the field path, which has not been checked against the
+   rendered page yet. Type text, pick options by label, tick checkboxes, attach `resume_to_attach` through
+   the file input, and for Ashby's Location box type the place and wait for you to pick the match.
+3. Skip every field marked `left_for_you_on_the_form` and every blank one. Highlight them on the
+   page so you can see what remains.
+4. Stop there. The code would hold no reference to the submit button and send no request of its
+   own; a check in tests would fail the build if any code path clicks or posts to a submit
+   endpoint. If a CAPTCHA or bot check appears, it is yours to deal with; the tool does nothing
+   about it.
+5. You read the filled form, change anything, answer the remaining questions and press submit
+   yourself, then run `job-hunter mark-submitted <id>`.
 
 ## Sending
 

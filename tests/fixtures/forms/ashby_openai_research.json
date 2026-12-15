@@ -1,0 +1,612 @@
+{
+ "data": {
+  "jobPosting": {
+   "id": "240d459b-696d-43eb-8497-fab3e56ecd9b",
+   "title": "Research Engineer",
+   "applicationForm": {
+    "id": "a565f403-3da3-4207-bccc-ceb095f3d963",
+    "sourceFormDefinitionId": "{\"kind\":\"CompositeFormDefinitionId-JobPostingApplicationFormV2\",\"formDefinitionId\":\"32244469-5c21-408b-ae40-5a3a7a0b5d39\",\"jobPostingId\":\"240d459b-696d-43eb-8497-fab3e56ecd9b\",\"jobBoardSuperType\":\"External\"}",
+    "sections": [
+     {
+      "title": null,
+      "descriptionHtml": null,
+      "fieldEntries": [
+       {
+        "id": "a565f403-3da3-4207-bccc-ceb095f3d963__systemfield_name",
+        "field": {
+         "id": "562a6d2e-acc7-4f56-b190-f262577b6838",
+         "path": "_systemfield_name",
+         "humanReadablePath": "Name",
+         "title": "Name",
+         "isNullable": false,
+         "isPrivate": false,
+         "isDeactivated": false,
+         "isMany": false,
+         "metadata": {},
+         "type": "String",
+         "__autoSerializationID": "StringField"
+        },
+        "isRequired": true,
+        "descriptionHtml": null,
+        "isHidden": null
+       },
+       {
+        "id": "a565f403-3da3-4207-bccc-ceb095f3d963__systemfield_email",
+        "field": {
+         "id": "4d1d4441-af75-4a56-bd16-60537dd7263a",
+         "path": "_systemfield_email",
+         "humanReadablePath": "Email",
+         "title": "Email",
+         "isNullable": false,
+         "isPrivate": false,
+         "isDeactivated": false,
+         "isMany": false,
+         "metadata": {},
+         "type": "Email",
+         "__autoSerializationID": "EmailField"
+        },
+        "isRequired": true,
+        "descriptionHtml": null,
+        "isHidden": null
+       },
+       {
+        "id": "a565f403-3da3-4207-bccc-ceb095f3d963__systemfield_resume",
+        "field": {
+         "id": "5925e822-6643-4bf4-ad9e-17857a87f668",
+         "path": "_systemfield_resume",
+         "humanReadablePath": "Resume",
+         "title": "Resume",
+         "isNullable": false,
+         "isPrivate": false,
+         "isDeactivated": false,
+         "isMany": false,
+         "metadata": {},
+         "type": "File",
+         "__autoSerializationID": "FileField"
+        },
+        "isRequired": true,
+        "descriptionHtml": null,
+        "isHidden": null
+       },
+       {
+        "id": "a565f403-3da3-4207-bccc-ceb095f3d963_phone",
+        "field": {
+         "id": "29ceedde-0eb7-4c6e-a182-072d37e83a93",
+         "path": "phone",
+         "humanReadablePath": "Phone",
+         "title": "Phone",
+         "isNullable": false,
+         "isPrivate": false,
+         "isDeactivated": false,
+         "isMany": false,
+         "metadata": {},
+         "type": "String",
+         "__autoSerializationID": "StringField"
+        },
+        "isRequired": false,
+        "descriptionHtml": null,
+        "isHidden": null
+       },
+       {
+        "id": "a565f403-3da3-4207-bccc-ceb095f3d963_cover_letter",
+        "field": {
+         "id": "eb742a4b-4932-4c00-8904-b831f6bb0024",
+         "path": "cover_letter",
+         "humanReadablePath": "Cover Letter",
+         "title": "Cover Letter",
+         "isNullable": false,
+         "isPrivate": false,
+         "isDeactivated": false,
+         "isMany": false,
+         "metadata": {},
+         "type": "File",
+         "__autoSerializationID": "FileField"
+        },
+        "isRequired": false,
+        "descriptionHtml": null,
+        "isHidden": null
+       },
+       {
+        "id": "a565f403-3da3-4207-bccc-ceb095f3d963_question_10174608004",
+        "field": {
+         "id": "f4bd9a8f-be2f-4f86-8f2d-9d0f4b408cce",
+         "path": "question_10174608004",
+         "humanReadablePath": "LinkedIn Profile",
+         "title": "LinkedIn Profile",
+         "isNullable": false,
+         "isPrivate": false,
+         "isDeactivated": false,
+         "isMany": false,
+         "metadata": {},
+         "type": "String",
+         "__autoSerializationID": "StringField"
+        },
+        "isRequired": false,
+        "descriptionHtml": null,
+        "isHidden": null
+       },
+       {
+        "id": "a565f403-3da3-4207-bccc-ceb095f3d963_question_10174609004",
+        "field": {
+         "id": "6ee743fd-385b-462b-8cef-b8b992ca76aa",
+         "path": "question_10174609004",
+         "humanReadablePath": "Website",
+         "title": "Website",
+         "isNullable": false,
+         "isPrivate": false,
+         "isDeactivated": false,
+         "isMany": false,
+         "metadata": {},
+         "type": "String",
+         "__autoSerializationID": "StringField"
+        },
+        "isRequired": false,
+        "descriptionHtml": null,
+        "isHidden": null
+       },
+       {
+        "id": "a565f403-3da3-4207-bccc-ceb095f3d963_question_10174610004",
+        "field": {
+         "id": "08aa7edc-7f24-43bd-969b-778218be07dc",
+         "path": "question_10174610004",
+         "humanReadablePath": "What is your most significant technical achievement?",
+         "title": "What is your most significant technical achievement?",
+         "isNullable": false,
+         "isPrivate": false,
+         "isDeactivated": false,
+         "isMany": false,
+         "metadata": {},
+         "type": "String",
+         "__autoSerializationID": "StringField"
+        },
+        "isRequired": false,
+        "descriptionHtml": null,
+        "isHidden": null
+       },
+       {
+        "id": "a565f403-3da3-4207-bccc-ceb095f3d963_question_10174611004",
+        "field": {
+         "id": "eab44ddf-e07c-4435-b1fa-4db92128fded",
+         "path": "question_10174611004",
+         "humanReadablePath": "Please provide an example or evidence of your exceptional ability.",
+         "title": "Please provide an example or evidence of your exceptional ability.",
+         "isNullable": false,
+         "isPrivate": false,
+         "isDeactivated": false,
+         "isMany": false,
+         "metadata": {},
+         "type": "String",
+         "__autoSerializationID": "StringField"
+        },
+        "isRequired": true,
+        "descriptionHtml": null,
+        "isHidden": null
+       },
+       {
+        "id": "a565f403-3da3-4207-bccc-ceb095f3d963_question_10174612004",
+        "field": {
+         "id": "668ac124-a8d1-4a42-88cb-6c834ccf21d2",
+         "path": "question_10174612004",
+         "humanReadablePath": "Where can we find samples of your code?",
+         "title": "Where can we find samples of your code?",
+         "isNullable": false,
+         "isPrivate": false,
+         "isDeactivated": false,
+         "isMany": false,
+         "metadata": {},
+         "type": "String",
+         "__autoSerializationID": "StringField"
+        },
+        "isRequired": false,
+        "descriptionHtml": null,
+        "isHidden": null
+       },
+       {
+        "id": "a565f403-3da3-4207-bccc-ceb095f3d963_question_10174613004",
+        "field": {
+         "id": "e110ffc2-15c9-4178-8c6e-4c93e5ea31c0",
+         "path": "question_10174613004",
+         "humanReadablePath": "Where can we find your publications, papers or research?",
+         "title": "Where can we find your publications, papers or research?",
+         "isNullable": false,
+         "isPrivate": false,
+         "isDeactivated": false,
+         "isMany": false,
+         "metadata": {},
+         "type": "String",
+         "__autoSerializationID": "StringField"
+        },
+        "isRequired": false,
+        "descriptionHtml": null,
+        "isHidden": null
+       },
+       {
+        "id": "a565f403-3da3-4207-bccc-ceb095f3d963_question_10174614004",
+        "field": {
+         "id": "019f004c-2474-44ec-a694-bd37d10b134c",
+         "path": "question_10174614004",
+         "humanReadablePath": "Are there areas of research you are particularly interested in? If so, please let us know which areas. ",
+         "title": "Are there areas of research you are particularly interested in? If so, please let us know which areas. ",
+         "isNullable": false,
+         "isPrivate": false,
+         "isDeactivated": false,
+         "isMany": false,
+         "metadata": {},
+         "type": "String",
+         "__autoSerializationID": "StringField"
+        },
+        "isRequired": false,
+        "descriptionHtml": null,
+        "isHidden": null
+       },
+       {
+        "id": "a565f403-3da3-4207-bccc-ceb095f3d963_question_10174615004",
+        "field": {
+         "id": "5966ca9a-9df1-4e05-8c15-2bb3ddc45d75",
+         "path": "question_10174615004",
+         "humanReadablePath": "How many years of relevant experience do you have outside internships/academia?\n",
+         "title": "How many years of relevant experience do you have outside internships/academia?\n",
+         "isNullable": false,
+         "isPrivate": false,
+         "isDeactivated": false,
+         "isMany": false,
+         "metadata": {},
+         "type": "ValueSelect",
+         "selectableValues": [
+          {
+           "label": "7+",
+           "value": "32770960004"
+          },
+          {
+           "label": "5-7",
+           "value": "32770959004"
+          },
+          {
+           "label": "2-4",
+           "value": "32770958004"
+          },
+          {
+           "label": "0-1",
+           "value": "32770957004"
+          }
+         ],
+         "__autoSerializationID": "ValueSelectField"
+        },
+        "isRequired": true,
+        "descriptionHtml": null,
+        "isHidden": null
+       },
+       {
+        "id": "a565f403-3da3-4207-bccc-ceb095f3d963_question_10174616004[]",
+        "field": {
+         "id": "937d1afe-758a-45fe-a461-86b737ea260f",
+         "path": "question_10174616004[]",
+         "humanReadablePath": "How did you hear about OpenAI?",
+         "title": "How did you hear about OpenAI?",
+         "isNullable": false,
+         "isPrivate": false,
+         "isDeactivated": false,
+         "isMany": false,
+         "metadata": {},
+         "type": "MultiValueSelect",
+         "selectableValues": [
+          {
+           "label": "Other source (indicate in Additional Information)",
+           "value": "32770983004"
+          },
+          {
+           "label": "Wonder Women Tech",
+           "value": "32770982004"
+          },
+          {
+           "label": "Underdog",
+           "value": "32770981004"
+          },
+          {
+           "label": "Twitter",
+           "value": "32770980004"
+          },
+          {
+           "label": "The Plug - TP Insights",
+           "value": "32770979004"
+          },
+          {
+           "label": "Techqueria",
+           "value": "32770978004"
+          },
+          {
+           "label": "OpenAI Employee",
+           "value": "32770977004"
+          },
+          {
+           "label": "OpenAI Blog",
+           "value": "32770976004"
+          },
+          {
+           "label": "LinkedIn",
+           "value": "32770975004"
+          },
+          {
+           "label": "Jopwell",
+           "value": "32770974004"
+          },
+          {
+           "label": "Hacker News",
+           "value": "32770973004"
+          },
+          {
+           "label": "Glassdoor",
+           "value": "32770972004"
+          },
+          {
+           "label": "GirlGeekX",
+           "value": "32770971004"
+          },
+          {
+           "label": "DiversityX",
+           "value": "32770970004"
+          },
+          {
+           "label": "Conference - other",
+           "value": "32770969004"
+          },
+          {
+           "label": "Conference - Scale Transform 2021",
+           "value": "32770968004"
+          },
+          {
+           "label": "Conference - NeurIPS",
+           "value": "32770967004"
+          },
+          {
+           "label": "Conference - ICPR",
+           "value": "32770966004"
+          },
+          {
+           "label": "Conference - ICML",
+           "value": "32770965004"
+          },
+          {
+           "label": "Conference - ICLR",
+           "value": "32770964004"
+          },
+          {
+           "label": "Conference - AI for Good",
+           "value": "32770963004"
+          },
+          {
+           "label": "Breakout List",
+           "value": "32770962004"
+          },
+          {
+           "label": "80,000 Hours",
+           "value": "32770961004"
+          }
+         ],
+         "__autoSerializationID": "MultiValueSelectField"
+        },
+        "isRequired": false,
+        "descriptionHtml": null,
+        "isHidden": null
+       },
+       {
+        "id": "a565f403-3da3-4207-bccc-ceb095f3d963_question_10174617004",
+        "field": {
+         "id": "4df0ac14-9bd8-48cc-b430-6c0c40147d1e",
+         "path": "question_10174617004",
+         "humanReadablePath": "Are you authorized to work lawfully in the US?",
+         "title": "Are you authorized to work lawfully in the US?",
+         "isNullable": false,
+         "isPrivate": false,
+         "isDeactivated": false,
+         "isMany": false,
+         "metadata": {},
+         "type": "ValueSelect",
+         "selectableValues": [
+          {
+           "label": "Other",
+           "value": "32770986004"
+          },
+          {
+           "label": "No",
+           "value": "32770985004"
+          },
+          {
+           "label": "Yes",
+           "value": "32770984004"
+          }
+         ],
+         "__autoSerializationID": "ValueSelectField"
+        },
+        "isRequired": true,
+        "descriptionHtml": null,
+        "isHidden": null
+       },
+       {
+        "id": "a565f403-3da3-4207-bccc-ceb095f3d963_question_10174618004",
+        "field": {
+         "id": "e54a6788-e88d-4dfb-bbec-d97130e29148",
+         "path": "question_10174618004",
+         "humanReadablePath": "When can you start a new role?",
+         "title": "When can you start a new role?",
+         "isNullable": false,
+         "isPrivate": false,
+         "isDeactivated": false,
+         "isMany": false,
+         "metadata": {},
+         "type": "String",
+         "__autoSerializationID": "StringField"
+        },
+        "isRequired": true,
+        "descriptionHtml": null,
+        "isHidden": null
+       },
+       {
+        "id": "a565f403-3da3-4207-bccc-ceb095f3d963_question_10174619004",
+        "field": {
+         "id": "116dd340-5e64-4741-bafe-705da4a857c9",
+         "path": "question_10174619004",
+         "humanReadablePath": "Are you able to work from our San Francisco HQ 3 days per week?",
+         "title": "Are you able to work from our San Francisco HQ 3 days per week?",
+         "isNullable": false,
+         "isPrivate": false,
+         "isDeactivated": false,
+         "isMany": false,
+         "metadata": {},
+         "type": "Boolean",
+         "__autoSerializationID": "BooleanField"
+        },
+        "isRequired": true,
+        "descriptionHtml": null,
+        "isHidden": null
+       },
+       {
+        "id": "a565f403-3da3-4207-bccc-ceb095f3d963_question_10174620004",
+        "field": {
+         "id": "2996c371-c679-4438-9e4f-c679830fb011",
+         "path": "question_10174620004",
+         "humanReadablePath": "Where can we learn more about you?",
+         "title": "Where can we learn more about you?",
+         "isNullable": false,
+         "isPrivate": false,
+         "isDeactivated": false,
+         "isMany": false,
+         "metadata": {},
+         "type": "String",
+         "__autoSerializationID": "StringField"
+        },
+        "isRequired": false,
+        "descriptionHtml": null,
+        "isHidden": null
+       },
+       {
+        "id": "a565f403-3da3-4207-bccc-ceb095f3d963_question_10174621004",
+        "field": {
+         "id": "2f13bc54-70c9-4f49-8002-957e2d906770",
+         "path": "question_10174621004",
+         "humanReadablePath": "Additional Information",
+         "title": "Additional Information",
+         "isNullable": false,
+         "isPrivate": false,
+         "isDeactivated": false,
+         "isMany": false,
+         "metadata": {},
+         "type": "String",
+         "__autoSerializationID": "StringField"
+        },
+        "isRequired": false,
+        "descriptionHtml": null,
+        "isHidden": null
+       }
+      ]
+     },
+     {
+      "title": null,
+      "descriptionHtml": null,
+      "fieldEntries": [
+       {
+        "id": "a565f403-3da3-4207-bccc-ceb095f3d963_a90e16d2-baaf-4c31-b3e5-70b53f261040",
+        "field": {
+         "id": "d628754c-a55e-4d0d-a161-d59a47ca09af",
+         "path": "a90e16d2-baaf-4c31-b3e5-70b53f261040",
+         "humanReadablePath": "",
+         "title": "Applicant Arbitration Agreement Acknowledgement",
+         "isNullable": false,
+         "isPrivate": false,
+         "isDeactivated": false,
+         "isMany": false,
+         "metadata": {},
+         "type": "MultiValueSelect",
+         "selectableValues": [
+          {
+           "label": "I acknowledge that I have opened, read, and understood the Arbitration Agreement. I understand that by submitting my application, I am agreeing to be bound by the terms of the Arbitration Agreement.",
+           "value": "I acknowledge that I have opened, read, and understood the Arbitration Agreement. I understand that by submitting my application, I am agreeing to be bound by the terms of the Arbitration Agreement.",
+           "isArchived": false
+          }
+         ],
+         "__autoSerializationID": "MultiValueSelectField"
+        },
+        "isRequired": true,
+        "descriptionHtml": "<p><a target=\"_blank\" rel=\"noopener noreferrer nofollow\" href=\"https://cdn.openai.com/pdf/applicant-arbitration-agreement.pdf\">Applicant Arbitration Agreement</a></p>",
+        "isHidden": null
+       },
+       {
+        "id": "a565f403-3da3-4207-bccc-ceb095f3d963_7fe82de7-a1d7-4d8a-95a5-e5cc9adc84ea",
+        "field": {
+         "id": "c99abc11-6518-49e9-b432-94e2b6df969e",
+         "path": "7fe82de7-a1d7-4d8a-95a5-e5cc9adc84ea",
+         "humanReadablePath": "",
+         "title": "I hereby certify that I have not knowingly withheld any information that might adversely affect my chances for employment and that the answers given by me are true and correct to the best of my knowledge. I further certify that I, the undersigned applicant, have personally completed this application. I understand that, to the extent permitted by applicable law, any omission or misstatement of material fact on this application or on any document used to secure employment shall be grounds for rejection of this application or for immediate discharge if I am employed, regardless of the time elapsed before discovery.\u00a0",
+         "isNullable": false,
+         "isPrivate": false,
+         "isDeactivated": false,
+         "isMany": false,
+         "metadata": {},
+         "type": "MultiValueSelect",
+         "selectableValues": [
+          {
+           "label": "I confirm I have read the above.",
+           "value": "I confirm I have read the above.",
+           "isArchived": false
+          }
+         ],
+         "__autoSerializationID": "MultiValueSelectField"
+        },
+        "isRequired": true,
+        "descriptionHtml": "<p><strong>OpenAI is not seeking, nor should you disclose, any information that may be subject to confidentiality obligations to third parties, including but not limited to, your current employer.</strong></p>",
+        "isHidden": null
+       }
+      ]
+     }
+    ]
+   },
+   "surveyForms": [
+    {
+     "id": "5bda2b4b-80a9-4968-814a-27f76e58b438",
+     "sections": [
+      {
+       "title": "Self-Identification of Veteran Status",
+       "fieldEntries": [
+        {
+         "id": "5bda2b4b-80a9-4968-814a-27f76e58b438_e12ab27d-8b91-4297-9f6b-1de415c76ba7",
+         "field": {
+          "id": "632288ce-0522-410f-ae66-61033b7b7d1f",
+          "path": "e12ab27d-8b91-4297-9f6b-1de415c76ba7",
+          "humanReadablePath": "",
+          "title": "Veteran Status",
+          "isNullable": false,
+          "isPrivate": false,
+          "isDeactivated": false,
+          "isMany": false,
+          "metadata": {},
+          "type": "ValueSelect",
+          "selectableValues": [
+           {
+            "label": "I identify as one or more of the classifications of protected veteran listed above",
+            "value": "I identify as one or more of the classifications of protected veteran listed above"
+           },
+           {
+            "label": "I am not a protected veteran",
+            "value": "I am not a protected veteran",
+            "isArchived": false
+           },
+           {
+            "label": "I decline to self-identify",
+            "value": "I decline to self-identify",
+            "isArchived": false
+           }
+          ],
+          "__autoSerializationID": "ValueSelectField"
+         },
+         "isRequired": false,
+         "descriptionHtml": null,
+         "isHidden": null
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ }
+}

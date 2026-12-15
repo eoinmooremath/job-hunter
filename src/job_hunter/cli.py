@@ -327,6 +327,45 @@ def cmd_reject(args, config: Config, db: Database) -> int:
     return 0
 
 
+def cmd_apply(args, config: Config, db: Database) -> int:
+    from .applying import packets
+    from .applying.fill import AnswerWriter
+    from .applying.forms import FormError
+    from .applying.profile import load_applicant
+
+    try:
+        applicant = load_applicant(config.applicant_path)
+    except (FileNotFoundError, ValueError) as exc:
+        print(exc)
+        return 1
+    writer = None
+    if not args.no_model:
+        model = config.llm.draft_model or config.llm.parse_model
+        writer = AnswerWriter(build_backend(config.llm), model, temperature=min(config.outreach.temperature, 0.4))
+    with new_client() as client:
+        try:
+            job_id = int(args.target) if args.target.isdigit() else packets.add_job_from_url(db, client, args.target)
+            app_id, packet = packets.build_packet(db, config, applicant, job_id, client, writer, rebuild=args.rebuild)
+        except (FormError, ValueError) as exc:
+            print(f"No packet: {exc}")
+            return 1
+        except LLMError as exc:
+            print(f"Stopped: {exc}")
+            return 1
+    row = db.application(app_id)
+    print(f"Application packet {app_id} for job {job_id}, {packet.company}: {packet.job_title}")
+    print(f"  {packets.packet_summary(packet)}")
+    for answer in packet.needs_you():
+        print(f"  needs you: {_clip(answer.field.label, 70)}" + (" (required)" if answer.field.required else ""))
+    warnings = packet.all_warnings()
+    for warning in warnings:
+        print(f"  check: {_clip(warning, 110)}")
+    print(f"Review, edit and approve it on the dashboard (`job-hunter serve`): /applications/{app_id}")
+    print(f"A copy for your records: {row['file_path']}")
+    print(f"Nothing has been submitted. You submit it yourself at {packet.apply_url}")
+    return 0
+
+
 def cmd_watch(args, config: Config, db: Database) -> int:
     added = db.add_company(args.ats, args.slug, args.name or "", origin="manual")
     print(f"{'Added' if added else 'Already watching'} {args.ats}/{args.slug}.")
@@ -478,6 +517,12 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("reject", help="discard a draft")
     p.add_argument("email_id", type=int)
 
+    p = sub.add_parser("apply", help="build an application packet for a job, to review on the dashboard "
+                                     "(submits nothing)")
+    p.add_argument("target", help="a job id, or an Ashby, Greenhouse or Lever posting link")
+    p.add_argument("--no-model", action="store_true", help="leave free-text questions blank instead of drafting them")
+    p.add_argument("--rebuild", action="store_true", help="replace the job's draft packet")
+
     p = sub.add_parser("watch", help="add a company job board to the watch list")
     p.add_argument("ats", choices=["greenhouse", "lever", "ashby"])
     p.add_argument("slug")
@@ -505,6 +550,7 @@ COMMANDS = {
     "watchlist": cmd_watchlist, "status": cmd_status,
 }
 COMMANDS.update({"serve": cmd_serve, "send": cmd_send, "check-replies": cmd_check_replies})
+COMMANDS.update({"apply": cmd_apply})
 
 
 def main(argv: list[str] | None = None) -> int:
